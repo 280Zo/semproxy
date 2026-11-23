@@ -1,0 +1,9 @@
+# Override the global ignore of /docs (~/.gitignore_global) for this project
+!/docs/
+!/docs/superpowers/
+
+.venv/
+.semproxy/
+.pmb/
+__pycache__/
+*.pyc
