@@ -39,6 +39,28 @@ def test_chained_comparison_and_boolean_ops():
     assert evaluate("not (a > 1) and -a < 0", env) is True
 
 
+def test_node_limit_and_length_limit_are_separate():
+    node_heavy = " + ".join(["1"] * 40)
+    assert len(node_heavy) < 500
+    with pytest.raises(ExprError, match="nodes"):
+        parse(node_heavy)
+    long_but_small = "a" * 501
+    with pytest.raises(ExprError, match="longer"):
+        parse(long_but_small)
+
+
+@pytest.mark.parametrize("src", ["9" * 400 + " / 1", "ratio(" + "9" * 400 + ", 1)", "9" * 400 + " + 1.5"])
+def test_overflow_is_expr_error(src):
+    with pytest.raises(ExprError):
+        evaluate(src, {})
+
+
+@pytest.mark.parametrize("value", [None, "x", [1]])
+def test_non_numeric_env_value_is_expr_error(value):
+    with pytest.raises(ExprError):
+        evaluate("a * 1000", {"a": value})
+
+
 def test_rejects_syntax_errors_and_string_constants():
     for src in ["a <", "'text' == a", "f(a)", "ratio(a)"]:
         with pytest.raises(ExprError):

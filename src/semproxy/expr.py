@@ -57,6 +57,8 @@ def parse(source: str) -> ParsedExpr:
 
 
 def names(expr: ParsedExpr) -> set[str]:
+    if not isinstance(expr, ParsedExpr):
+        raise ExprError("names() expects a ParsedExpr")
     found: set[str] = set()
     _collect_names(expr._body, found)
     return found
@@ -64,7 +66,14 @@ def names(expr: ParsedExpr) -> set[str]:
 
 def evaluate(expr: ParsedExpr | str, env: Mapping[str, float]) -> float | bool:
     parsed = parse(expr) if isinstance(expr, str) else expr
-    return _eval(parsed._body, env)
+    if not isinstance(parsed, ParsedExpr):
+        raise ExprError("evaluate() expects a ParsedExpr or a string")
+    try:
+        return _eval(parsed._body, env)
+    except ExprError:
+        raise
+    except (ArithmeticError, TypeError, ValueError) as exc:
+        raise ExprError(f"cannot evaluate expression: {exc}") from exc
 
 
 def _dotted(node: ast.expr) -> str:
@@ -139,7 +148,10 @@ def _eval(node: ast.expr, env: Mapping[str, float]) -> float | bool:
         key = _dotted(node)
         if key not in env:
             raise UnknownQuantity(key)
-        return env[key]
+        value = env[key]
+        if type(value) not in (int, float, bool):
+            raise ExprError(f"quantity {key} is not a number")
+        return value
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):
             return all(_eval(v, env) for v in node.values)
