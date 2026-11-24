@@ -1,0 +1,74 @@
+{
+  "map_id": "data-capture-hydraulics",
+  "version": 1,
+  "domain_key": "data-capture",
+  "source_domain": "data capture",
+  "target_domain": "hydraulics",
+  "role_vocabulary_version": "1",
+  "elements": [
+    {
+      "id": "e1", "source": "storage array", "target": "tank",
+      "source_aliases": ["drives", "disk array"], "target_aliases": ["reservoir tank"],
+      "role": "storage", "framework": "bond_graph",
+      "quantities": [{"ratio": "fill", "numerator": "disk_used", "denominator": "disk_total"}],
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Both accumulate what flows in until full."}
+    },
+    {
+      "id": "e2", "source": "event stream", "target": "feed pipe",
+      "role": "flow", "framework": "bond_graph",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Incoming rate into storage."}
+    },
+    {
+      "id": "e3", "source": "writer", "target": "drain",
+      "role": "flow", "framework": "bond_graph",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Outgoing rate from storage."}
+    },
+    {
+      "id": "e4", "source": "capacity limit", "target": "tank rim",
+      "role": "threshold", "framework": "common", "governs": "e1",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Storage-limit failure: exceeding it loses what arrives."}
+    },
+    {
+      "id": "e5", "source": "bandwidth limit", "target": "pipe rating",
+      "role": "threshold", "framework": "common", "governs": "e2",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Effort-limit failure on the incoming path."}
+    }
+  ],
+  "processes": [
+    {
+      "id": "p1", "source": "fills", "target": "fills", "role": "flow", "from_id": "e2", "to_id": "e1",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Inflow accumulates in storage."}
+    },
+    {
+      "id": "p2", "source": "writes out", "target": "drains", "role": "flow", "from_id": "e1", "to_id": "e3",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Outflow empties storage."}
+    }
+  ],
+  "states": [
+    {
+      "id": "s0", "source": "storage healthy", "target": "tank below rim",
+      "condition": {"expr": "e1.fill < 1"},
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Normal regime."}
+    },
+    {
+      "id": "s1", "source": "storage saturated", "target": "tank full",
+      "condition": {"expr": "e1.fill >= 1"},
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Failure regime."}
+    }
+  ],
+  "transitions": [
+    {"from_id": "s0", "to_id": "s1", "trigger": {"expr": "e1.fill >= 1"}}
+  ],
+  "breakpoints": [
+    {"target_mechanism": "water hammer", "reason": "data has no momentum"}
+  ]
+}

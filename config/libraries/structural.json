@@ -1,0 +1,19 @@
+{
+  "domain": "structural",
+  "framework": "bond_graph",
+  "supported_roles": [
+    "effort", "flow", "storage", "inertia", "resistance", "source", "junction",
+    "feedback_reinforcing", "threshold", "state", "transition"
+  ],
+  "laws": [
+    {"id": "elastic_range", "text": "A member behaves elastically while its stress stays below its yield strength, and recovers fully when the load is removed.", "expr": null, "roles": ["effort", "threshold"]},
+    {"id": "load_path", "text": "Every load travels along load paths to the foundation; a member bears all loads routed through it.", "expr": null, "roles": ["effort", "junction"]},
+    {"id": "redistribution", "text": "When a member fails, its load redistributes to the remaining paths, raising their stress.", "expr": null, "roles": ["junction", "threshold"]}
+  ],
+  "mechanisms": [
+    {"name": "yield", "aliases": ["yielding", "plastic deformation"], "required_roles": ["effort", "threshold"]},
+    {"name": "progressive collapse", "aliases": ["cascading collapse", "domino collapse"], "required_roles": ["threshold", "junction"]},
+    {"name": "dynamic load amplification", "aliases": ["impact loading"], "required_roles": ["effort", "feedback_reinforcing"]},
+    {"name": "resonance", "aliases": ["resonant vibration"], "required_roles": ["inertia", "storage"]}
+  ]
+}

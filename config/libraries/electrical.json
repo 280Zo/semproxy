@@ -1,0 +1,19 @@
+{
+  "domain": "electrical",
+  "framework": "bond_graph",
+  "supported_roles": [
+    "effort", "flow", "storage", "inertia", "resistance", "source", "junction",
+    "feedback_balancing", "feedback_reinforcing", "threshold", "state", "transition"
+  ],
+  "laws": [
+    {"id": "ohm", "text": "Current through a resistor equals the voltage across it divided by its resistance.", "expr": null, "roles": ["effort", "flow", "resistance"]},
+    {"id": "kcl", "text": "The currents entering a node equal the currents leaving it.", "expr": null, "roles": ["flow", "junction"]},
+    {"id": "capacitor_charge", "text": "A capacitor's charge rises when more current flows in than out, and its charge ratio cannot exceed 1 without breakdown.", "expr": null, "roles": ["storage", "flow", "threshold"]}
+  ],
+  "mechanisms": [
+    {"name": "capacitor overcharge", "aliases": ["overcharge"], "required_roles": ["storage", "threshold"]},
+    {"name": "dielectric breakdown", "aliases": ["breakdown", "arc over"], "required_roles": ["effort", "threshold"]},
+    {"name": "inductive kick", "aliases": ["flyback", "voltage spike"], "required_roles": ["inertia", "flow"]},
+    {"name": "thermal runaway", "aliases": ["runaway"], "required_roles": ["feedback_reinforcing", "resistance"]}
+  ]
+}

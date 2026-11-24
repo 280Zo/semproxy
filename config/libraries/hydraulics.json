@@ -1,0 +1,21 @@
+{
+  "domain": "hydraulics",
+  "framework": "bond_graph",
+  "supported_roles": [
+    "effort", "flow", "storage", "inertia", "resistance", "source", "junction",
+    "stock", "inflow", "outflow", "rate", "delay", "feedback_balancing",
+    "threshold", "state", "transition"
+  ],
+  "laws": [
+    {"id": "continuity", "text": "A tank's level rises when inflow exceeds outflow and falls when outflow exceeds inflow.", "expr": null, "roles": ["storage", "flow"]},
+    {"id": "overflow_limit", "text": "A tank overflows when its fill ratio reaches 1.", "expr": null, "roles": ["storage", "threshold"]},
+    {"id": "restriction", "text": "Flow through a restriction rises with the pressure difference across it and falls as the restriction tightens.", "expr": null, "roles": ["effort", "flow", "resistance"]},
+    {"id": "pressure_rating", "text": "A pipe ruptures when the pressure inside it exceeds its rating.", "expr": null, "roles": ["effort", "threshold"]}
+  ],
+  "mechanisms": [
+    {"name": "overflow", "aliases": ["spill", "spillover", "tank overflow"], "required_roles": ["storage", "threshold"]},
+    {"name": "rupture", "aliases": ["burst", "pipe burst"], "required_roles": ["effort", "threshold"]},
+    {"name": "water hammer", "aliases": ["hydraulic shock", "surge"], "required_roles": ["inertia", "flow"]},
+    {"name": "backflow", "aliases": ["reverse flow"], "required_roles": ["flow", "effort"]}
+  ]
+}

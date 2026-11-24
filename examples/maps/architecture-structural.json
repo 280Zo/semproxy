@@ -1,0 +1,91 @@
+{
+  "map_id": "architecture-structural",
+  "version": 1,
+  "domain_key": "system-architecture",
+  "source_domain": "system architecture",
+  "target_domain": "structural",
+  "role_vocabulary_version": "1",
+  "elements": [
+    {
+      "id": "e1", "source": "request load", "target": "applied load",
+      "source_aliases": ["traffic"], "target_aliases": ["load"],
+      "role": "effort", "framework": "bond_graph",
+      "validity": [{"text": "static or slowly varying load"}],
+      "quantities": [{"ratio": "utilization", "numerator": "requests_per_second", "denominator": "capacity_per_second"}],
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "The driving demand placed on the system."}
+    },
+    {
+      "id": "e2", "source": "service capacity", "target": "load rating",
+      "role": "threshold", "framework": "common", "governs": "e1",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "The level past which the component stops coping."}
+    },
+    {
+      "id": "e3", "source": "single point of failure", "target": "load-bearing member with no redundant path",
+      "role": "junction", "framework": "bond_graph",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Every load path passes through it."}
+    },
+    {
+      "id": "e4", "source": "redundancy", "target": "redundant load paths",
+      "role": "junction", "framework": "bond_graph",
+      "validity": [{"text": "independent failures only"}],
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Alternate paths that share the load."}
+    },
+    {
+      "id": "e5", "source": "retry storm", "target": "dynamic load amplification",
+      "role": "feedback_reinforcing", "framework": "stock_flow",
+      "validity": [{"text": "approximate: retries amplify load but have no resonance"}],
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Failure raises load, which raises failure."}
+    }
+  ],
+  "processes": [
+    {
+      "id": "p1", "source": "depends on", "target": "bears on", "role": "junction", "from_id": "e1", "to_id": "e3",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Dependency is a load path."}
+    },
+    {
+      "id": "p2", "source": "fails over to", "target": "redistributes to", "role": "junction", "from_id": "e3", "to_id": "e4",
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Load moves to the remaining paths."}
+    }
+  ],
+  "states": [
+    {
+      "id": "s0", "source": "healthy", "target": "elastic",
+      "condition": {"expr": "e1.utilization < 0.8"},
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Recovers fully."}
+    },
+    {
+      "id": "s1", "source": "degraded", "target": "plastic",
+      "condition": {"expr": "e1.utilization >= 0.8 and e1.utilization < 1"},
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Works but with lasting strain."}
+    },
+    {
+      "id": "s2", "source": "down", "target": "fracture",
+      "condition": {"expr": "e1.utilization >= 1"},
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Stops carrying load."}
+    },
+    {
+      "id": "s3", "source": "cascading failure", "target": "progressive collapse",
+      "condition": {"text": "failure of one member overloads its neighbors"},
+      "status": "confirmed",
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Failure spreads along load paths."}
+    }
+  ],
+  "transitions": [
+    {"from_id": "s0", "to_id": "s1", "trigger": {"expr": "e1.utilization >= 0.8"}},
+    {"from_id": "s1", "to_id": "s2", "trigger": {"expr": "e1.utilization >= 1"}},
+    {"from_id": "s2", "to_id": "s3", "trigger": {"text": "load redistributes onto members already near their rating"}}
+  ],
+  "breakpoints": [
+    {"target_mechanism": "resonance", "reason": "request load has no natural frequency"}
+  ]
+}
