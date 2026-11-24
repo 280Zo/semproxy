@@ -1,0 +1,499 @@
+{
+  "$defs": {
+    "Breakpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "target_mechanism": {
+          "title": "Target Mechanism",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target_mechanism",
+        "reason"
+      ],
+      "title": "Breakpoint",
+      "type": "object"
+    },
+    "Condition": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expr"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "judge_only": {
+          "default": false,
+          "title": "Judge Only",
+          "type": "boolean"
+        }
+      },
+      "title": "Condition",
+      "type": "object"
+    },
+    "Constraint": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "ratio": {
+          "title": "Ratio",
+          "type": "string"
+        },
+        "of": {
+          "title": "Of",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "source_basis": {
+          "title": "Source Basis",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "ratio",
+        "of",
+        "value",
+        "source_basis"
+      ],
+      "title": "Constraint",
+      "type": "object"
+    },
+    "Element": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "element",
+          "default": "element",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "source_aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Aliases",
+          "type": "array"
+        },
+        "target_aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Target Aliases",
+          "type": "array"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "framework": {
+          "title": "Framework",
+          "type": "string"
+        },
+        "governs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Governs"
+        },
+        "validity": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Condition"
+          },
+          "title": "Validity",
+          "type": "array"
+        },
+        "quantities": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/QuantityBinding"
+          },
+          "title": "Quantities",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "provisional",
+            "rejected",
+            "deprecated"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "target",
+        "role",
+        "framework",
+        "status",
+        "provenance"
+      ],
+      "title": "Element",
+      "type": "object"
+    },
+    "Process": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "process",
+          "default": "process",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "source_aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Aliases",
+          "type": "array"
+        },
+        "target_aliases": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Target Aliases",
+          "type": "array"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "from_id": {
+          "title": "From Id",
+          "type": "string"
+        },
+        "to_id": {
+          "title": "To Id",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "provisional",
+            "rejected",
+            "deprecated"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "target",
+        "role",
+        "from_id",
+        "to_id",
+        "status",
+        "provenance"
+      ],
+      "title": "Process",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "proposed_by": {
+          "enum": [
+            "curator",
+            "local",
+            "user"
+          ],
+          "title": "Proposed By",
+          "type": "string"
+        },
+        "confirmed_by": {
+          "anyOf": [
+            {
+              "const": "user",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confirmed By"
+        },
+        "confirmed_at": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confirmed At"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "proposed_by",
+        "rationale"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "QuantityBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "ratio": {
+          "title": "Ratio",
+          "type": "string"
+        },
+        "numerator": {
+          "title": "Numerator",
+          "type": "string"
+        },
+        "denominator": {
+          "title": "Denominator",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ratio",
+        "numerator",
+        "denominator"
+      ],
+      "title": "QuantityBinding",
+      "type": "object"
+    },
+    "State": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "state",
+          "default": "state",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "condition": {
+          "$ref": "#/$defs/Condition"
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "provisional",
+            "rejected",
+            "deprecated"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "target",
+        "condition",
+        "status",
+        "provenance"
+      ],
+      "title": "State",
+      "type": "object"
+    },
+    "Transition": {
+      "additionalProperties": false,
+      "properties": {
+        "from_id": {
+          "title": "From Id",
+          "type": "string"
+        },
+        "to_id": {
+          "title": "To Id",
+          "type": "string"
+        },
+        "trigger": {
+          "$ref": "#/$defs/Condition"
+        }
+      },
+      "required": [
+        "from_id",
+        "to_id",
+        "trigger"
+      ],
+      "title": "Transition",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "map_id": {
+      "title": "Map Id",
+      "type": "string"
+    },
+    "version": {
+      "title": "Version",
+      "type": "integer"
+    },
+    "domain_key": {
+      "title": "Domain Key",
+      "type": "string"
+    },
+    "source_domain": {
+      "title": "Source Domain",
+      "type": "string"
+    },
+    "target_domain": {
+      "title": "Target Domain",
+      "type": "string"
+    },
+    "role_vocabulary_version": {
+      "title": "Role Vocabulary Version",
+      "type": "string"
+    },
+    "elements": {
+      "items": {
+        "$ref": "#/$defs/Element"
+      },
+      "title": "Elements",
+      "type": "array"
+    },
+    "processes": {
+      "items": {
+        "$ref": "#/$defs/Process"
+      },
+      "title": "Processes",
+      "type": "array"
+    },
+    "states": {
+      "items": {
+        "$ref": "#/$defs/State"
+      },
+      "title": "States",
+      "type": "array"
+    },
+    "transitions": {
+      "items": {
+        "$ref": "#/$defs/Transition"
+      },
+      "title": "Transitions",
+      "type": "array"
+    },
+    "constraints": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Constraint"
+      },
+      "title": "Constraints",
+      "type": "array"
+    },
+    "breakpoints": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Breakpoint"
+      },
+      "title": "Breakpoints",
+      "type": "array"
+    }
+  },
+  "required": [
+    "map_id",
+    "version",
+    "domain_key",
+    "source_domain",
+    "target_domain",
+    "role_vocabulary_version",
+    "elements",
+    "processes",
+    "states",
+    "transitions"
+  ],
+  "title": "IsomorphismMap",
+  "type": "object"
+}

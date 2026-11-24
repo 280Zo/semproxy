@@ -1,0 +1,22 @@
+{
+  "version": "1",
+  "roles": [
+    {"id": "effort", "framework": "bond_graph", "description": "Potential-like driving quantity that pushes flow through a system."},
+    {"id": "flow", "framework": "bond_graph", "description": "Rate-like quantity moved through a system under an effort."},
+    {"id": "storage", "framework": "bond_graph", "description": "Element that accumulates the integral of flow (a capacity)."},
+    {"id": "inertia", "framework": "bond_graph", "description": "Element that accumulates the integral of effort and resists change in flow."},
+    {"id": "resistance", "framework": "bond_graph", "description": "Element that dissipates effort in proportion to flow."},
+    {"id": "source", "framework": "bond_graph", "description": "Element that imposes an effort or a flow on the system."},
+    {"id": "junction", "framework": "bond_graph", "description": "Point where flows split or efforts are shared between elements."},
+    {"id": "stock", "framework": "stock_flow", "description": "Accumulated quantity whose level changes only through flows."},
+    {"id": "inflow", "framework": "stock_flow", "description": "Rate that adds to a stock."},
+    {"id": "outflow", "framework": "stock_flow", "description": "Rate that drains a stock."},
+    {"id": "rate", "framework": "stock_flow", "description": "Quantity moved per unit time between stocks or across a boundary."},
+    {"id": "delay", "framework": "stock_flow", "description": "Lag between a cause and its effect on a stock or flow."},
+    {"id": "feedback_reinforcing", "framework": "stock_flow", "description": "Loop in which a change amplifies itself."},
+    {"id": "feedback_balancing", "framework": "stock_flow", "description": "Loop in which a change is counteracted toward a goal."},
+    {"id": "threshold", "framework": "common", "description": "Level at which system behavior changes qualitatively."},
+    {"id": "state", "framework": "common", "description": "Named regime of the system defined by a condition."},
+    {"id": "transition", "framework": "common", "description": "Move from one state to another when a trigger holds."}
+  ]
+}
