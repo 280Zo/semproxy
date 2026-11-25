@@ -27,6 +27,7 @@ def curator_bootstrap_messages(
     vocab: RoleVocabulary,
     libraries: dict[str, TargetLibrary],
     map_schema: dict,
+    library_schema: dict,
 ) -> list[Message]:
     roles = "\n".join(f"- {r.id} ({r.framework}): {r.description}" for r in vocab.roles)
     available = "\n".join(
@@ -51,7 +52,10 @@ Reply with JSON of this shape:
 {{"domain_key_suggestion": "lowercase-key", "source_domain": "short name", "maps": [<IsomorphismMap>, ...], "libraries": [<new TargetLibrary>, ...], "notes": "anything the user should check"}}
 
 IsomorphismMap JSON Schema:
-{json.dumps(map_schema)}"""
+{json.dumps(map_schema)}
+
+TargetLibrary JSON Schema (only for new libraries):
+{json.dumps(library_schema)}"""
     return [Message(role="system", content=_CURATOR_SYSTEM), Message(role="user", content=request)]
 
 
@@ -77,3 +81,7 @@ In a few sentences, say whether the two sides play the same dynamic role, where 
 
 def draft_map_schema() -> dict:
     return IsomorphismMap.model_json_schema()
+
+
+def library_schema() -> dict:
+    return TargetLibrary.model_json_schema()

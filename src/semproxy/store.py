@@ -100,7 +100,8 @@ class MapStore:
         return bool(self.targets(domain_key))
 
     def save_library(self, lib: TargetLibrary) -> None:
-        _atomic_write(self.root / "libraries" / f"{target_slug(lib.domain)}.json", lib.model_dump_json(indent=2))
+        """Store a new target library. Raises FileExistsError if one with the same slug exists."""
+        _atomic_create(self.root / "libraries" / f"{target_slug(lib.domain)}.json", lib.model_dump_json(indent=2))
 
     def libraries(self) -> dict[str, TargetLibrary]:
         merged = dict(self._seed)

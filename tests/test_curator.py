@@ -86,6 +86,63 @@ def test_apply_draft_confirms_and_saves(tmp_path, vocab, libs, sample_map):
         apply_draft(d, "my-domain", ["electrical"], store)
 
 
+def test_hostile_replies_become_hosted_model_error(vocab, libs):
+    deep = "[" * 100_000 + "]" * 100_000
+    nested = "{" + '"a":' * 1 + deep + "}"
+    for reply in [nested, "{" + " " * 600_000 + "}"]:
+        hosted = ScriptedHosted([reply, reply])
+        with pytest.raises(HostedModelError):
+            Curator(hosted, vocab, libs).bootstrap("x")
+        assert len(hosted.calls) == 2
+
+
+def test_prompt_includes_library_schema(vocab, libs, sample_map):
+    hosted = ScriptedHosted([json.dumps(_payload([sample_map]))])
+    Curator(hosted, vocab, libs).bootstrap("x")
+    assert "TargetLibrary JSON Schema" in hosted.calls[0][-1].content
+    assert '"supported_roles"' in hosted.calls[0][-1].content
+
+
+def test_bad_target_name_and_duplicate_targets_are_issues(vocab, libs, sample_map):
+    bad = sample_map.model_copy(update={"target_domain": "!!!", "map_id": "b"})
+    d = Curator(ScriptedHosted([json.dumps(_payload([sample_map, sample_map, bad]))]), vocab, libs).bootstrap("x")
+    assert any(i.code == "duplicate_id" and i.entry_id is None for i in d.issues["hydraulics"])
+    assert "invalid_name" in {i.code for i in d.issues["!!!"]}
+
+
+def test_apply_draft_requires_a_checked_target_and_writes_nothing_on_failure(tmp_path, libs, sample_map):
+    store = MapStore(tmp_path, seed_libraries=libs)
+    unchecked = CuratorDraft(domain_key_suggestion="d", source_domain="d", maps=[sample_map], libraries=[], issues={}, notes="")
+    with pytest.raises(ValueError):
+        apply_draft(unchecked, "data-capture", ["hydraulics"], store)
+    bad_key = CuratorDraft(domain_key_suggestion="d", source_domain="d", maps=[sample_map], libraries=[],
+                           issues={"hydraulics": []}, notes="")
+    with pytest.raises(ValueError):
+        apply_draft(bad_key, "../escape", ["hydraulics"], store)
+    assert not (tmp_path / "maps").exists() and not (tmp_path / "libraries").exists()
+
+
+def test_library_slug_collision_never_overwrites(tmp_path, vocab, libs, sample_map):
+    store = MapStore(tmp_path)
+    original = libs["hydraulics"].model_copy(update={"domain": "pneumatics"})
+    store.save_library(original)
+    clash = libs["structural"].model_copy(update={"domain": "Pneumatics"})
+    m = sample_map.model_copy(update={"target_domain": "Pneumatics"})
+    d = CuratorDraft(domain_key_suggestion="d", source_domain="d", maps=[m], libraries=[clash],
+                     issues={"Pneumatics": []}, notes="")
+    apply_draft(d, "data-capture", ["Pneumatics"], store)
+    assert store.libraries()["pneumatics"].laws == original.laws
+    with pytest.raises(FileExistsError):
+        store.save_library(clash)
+
+
+def test_second_apply_appends_a_new_version(tmp_path, vocab, libs, sample_map):
+    d = Curator(ScriptedHosted([json.dumps(_payload([sample_map]))]), vocab, libs).bootstrap("x")
+    store = MapStore(tmp_path, seed_libraries=libs)
+    apply_draft(d, "data-capture", ["hydraulics"], store)
+    assert apply_draft(d, "data-capture", ["hydraulics"], store)[0].version == 2
+
+
 def test_comment_returns_hosted_text(sample_map, vocab, libs):
     hosted = ScriptedHosted(["Same role. confirm"])
     entry = sample_map.elements[1].model_copy(update={"id": "prov-1", "source": "throttle", "target": "valve", "status": "provisional"})

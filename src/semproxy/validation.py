@@ -31,6 +31,7 @@ class MapIssue(BaseModel):
         "bad_expr",
         "role_unsupported",
         "empty_term",
+        "invalid_name",
     ]
     entry_id: str | None
     message: str
