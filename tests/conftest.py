@@ -22,3 +22,10 @@ def libs() -> dict[str, TargetLibrary]:
 @pytest.fixture
 def sample_map() -> IsomorphismMap:
     return IsomorphismMap.model_validate_json((ROOT / "examples" / "maps" / "data-capture-hydraulics.json").read_text())
+
+
+@pytest.fixture
+def sample_frame(sample_map):
+    from semproxy.frame import Frame
+
+    return Frame(sample_map)
