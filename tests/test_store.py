@@ -7,6 +7,7 @@ from semproxy.store import (
     MapStore,
     Proposal,
     ProposalQueue,
+    _atomic_create,
     target_slug,
     validate_domain_key,
 )
@@ -115,6 +116,59 @@ def test_queue_persists_and_rejects_unknown_or_resolved(tmp_path, sample_map):
     q.resolve("p1", "reject", s)
     with pytest.raises(ValueError):
         q.resolve("p1", "confirm", s)
+
+
+def test_second_replacement_leaves_one_confirmed(tmp_path, sample_map):
+    s = MapStore(tmp_path)
+    s.save_map(sample_map)
+    q = ProposalQueue(tmp_path)
+    q.add(_proposal(sample_map.elements[0].model_copy(update={"target": "reservoir"}), "p1"))
+    q.resolve("p1", "confirm", s)
+    q.add(_proposal(sample_map.elements[0].model_copy(update={"target": "cistern"}), "p2"))
+    m3 = q.resolve("p2", "confirm", s)
+    lineage = {e.id: e.status for e in m3.elements if e.id.split("@")[0] == "e1"}
+    assert lineage == {"e1": "deprecated", "e1@v2": "deprecated", "e1@v3": "confirmed"}
+
+
+def test_version_files_are_published_complete_and_never_overwritten(tmp_path, sample_map):
+    s = MapStore(tmp_path)
+    s.save_map(sample_map)
+    directory = tmp_path / "maps/data-capture/hydraulics"
+    assert [p.name for p in directory.iterdir()] == ["v1.json"]
+    before = (directory / "v1.json").read_text()
+    with pytest.raises(FileExistsError):
+        _atomic_create(directory / "v1.json", "{}")
+    assert (directory / "v1.json").read_text() == before
+    assert [p.name for p in directory.iterdir()] == ["v1.json"]
+
+
+def test_zero_padded_version_file_is_ignored(tmp_path, sample_map):
+    s = MapStore(tmp_path)
+    s.save_map(sample_map)
+    (tmp_path / "maps/data-capture/hydraulics/v01.json").write_text("{}")
+    assert s.latest("data-capture", "hydraulics").version == 1
+
+
+@pytest.mark.parametrize("target", ["../../etc", "/abs", "..", "a/../../b"])
+def test_traversal_through_target_domain_is_contained(tmp_path, sample_map, target):
+    s = MapStore(tmp_path)
+    try:
+        saved = s.save_map(sample_map.model_copy(update={"target_domain": target}))
+    except InvalidKeyError:
+        return
+    written = next(tmp_path.rglob(f"v{saved.version}.json")).resolve()
+    assert written.is_relative_to(tmp_path.resolve())
+
+
+def test_proposal_with_unsafe_domain_key_rejected(tmp_path, sample_map):
+    bad = _proposal(sample_map.elements[0]).model_copy(update={"domain_key": "../x"})
+    with pytest.raises(InvalidKeyError):
+        ProposalQueue(tmp_path).add(bad)
+
+
+def test_unknown_decision_rejected_before_lookup(tmp_path, sample_map):
+    with pytest.raises(ValueError, match="decision"):
+        ProposalQueue(tmp_path).resolve("missing", "maybe", MapStore(tmp_path))
 
 
 def test_duplicate_proposal_id_rejected(tmp_path, sample_map):

@@ -1,5 +1,6 @@
 import os
 import re
+import tempfile
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
@@ -10,7 +11,8 @@ from semproxy.laws import TargetLibrary
 from semproxy.schema import IsomorphismMap, MapEntry
 
 _KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-_VERSION_FILE = re.compile(r"^v(\d+)\.json$")
+_VERSION_FILE = re.compile(r"^v([1-9]\d*)\.json$")
+_REPLACED_SUFFIX = re.compile(r"@v\d+$")
 _SLUG_CHARS = re.compile(r"[^a-z0-9_-]+")
 
 
@@ -29,11 +31,27 @@ def target_slug(target_domain: str) -> str:
     return validate_domain_key(slug)
 
 
-def _atomic_write(path: Path, text: str) -> None:
+def _write_tmp(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    return Path(name)
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    os.replace(_write_tmp(path, text), path)
+
+
+def _atomic_create(path: Path, text: str) -> None:
+    """Publish a complete file at path; fail with FileExistsError if it exists."""
+    tmp = _write_tmp(path, text)
+    try:
+        os.link(tmp, path)
+    finally:
+        tmp.unlink()
 
 
 class MapStore:
@@ -55,8 +73,7 @@ class MapStore:
         directory.mkdir(parents=True, exist_ok=True)
         versions = self._versions(directory)
         saved = m.model_copy(deep=True, update={"version": (versions[-1] + 1) if versions else 1})
-        with open(directory / f"v{saved.version}.json", "x", encoding="utf-8") as fh:
-            fh.write(saved.model_dump_json(indent=2))
+        _atomic_create(directory / f"v{saved.version}.json", saved.model_dump_json(indent=2))
         return saved
 
     def latest(self, domain_key: str, target_domain: str) -> IsomorphismMap | None:
@@ -154,12 +171,12 @@ class ProposalQueue:
         store: MapStore,
         edited: MapEntry | None = None,
     ) -> IsomorphismMap | None:
+        if decision not in ("confirm", "reject"):
+            raise ValueError(f"unknown decision: {decision!r}")
         domain_key, proposals, index = self._find(proposal_id)
         proposal = proposals[index]
         if proposal.status != "pending":
             raise ValueError(f"proposal {proposal_id!r} is already {proposal.status}")
-        if decision not in ("confirm", "reject"):
-            raise ValueError(f"unknown decision: {decision!r}")
 
         if decision == "reject":
             proposals[index] = proposal.model_copy(update={"status": "rejected"})
@@ -176,12 +193,14 @@ class ProposalQueue:
 
         updated = latest.model_copy(deep=True)
         lists = {"element": updated.elements, "process": updated.processes, "state": updated.states}
-        existing = [e for group in lists.values() for e in group if e.id == entry.id]
-        if existing:
-            for old in existing:
+        # An entry and all its earlier replacements share a base id ("e1", "e1@v2", ...).
+        base = _REPLACED_SUFFIX.sub("", entry.id)
+        lineage = [e for group in lists.values() for e in group if _REPLACED_SUFFIX.sub("", e.id) == base]
+        if lineage:
+            for old in lineage:
                 if old.status == "confirmed":
                     old.status = "deprecated"
-            entry.id = f"{entry.id}@v{new_version}"
+            entry.id = f"{base}@v{new_version}"
         lists[entry.kind].append(entry)
 
         saved = store.save_map(updated)
