@@ -20,7 +20,10 @@ class FrameRef(BaseModel):
 
 @dataclass(frozen=True)
 class Frame:
-    """The session's active map plus any provisional entries added during the session."""
+    """The session's active map plus any provisional entries added during the session.
+
+    The lookup index is built once; treat the map as read-only after constructing a Frame.
+    """
 
     map: IsomorphismMap
     provisional: tuple[Element | Process, ...] = ()
@@ -28,13 +31,16 @@ class Frame:
 
     def __post_init__(self) -> None:
         index: dict[Side, dict[str, Element | Process | State]] = {"source": {}, "target": {}}
-        live = [e for e in [*self.map.elements, *self.map.processes, *self.map.states] if e.status in _LIVE]
-        for entry in [*live, *self.provisional]:
-            for side in ("source", "target"):
-                for term in [getattr(entry, side), *getattr(entry, f"{side}_aliases", [])]:
-                    key = normalize_term(term)
-                    if key:
-                        index[side].setdefault(key, entry)
+        entries = [*self.map.elements, *self.map.processes, *self.map.states, *self.provisional]
+        live = [e for e in entries if e.status in _LIVE]
+        # Primary names are indexed before aliases so an alias can never shadow another entry's name.
+        for side in ("source", "target"):
+            for names in ([getattr(e, side)] for e in live), (getattr(e, f"{side}_aliases", []) for e in live):
+                for entry, terms in zip(live, names):
+                    for term in terms:
+                        key = normalize_term(term)
+                        if key:
+                            index[side].setdefault(key, entry)
         object.__setattr__(self, "_index", index)
 
     @property

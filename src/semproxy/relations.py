@@ -69,21 +69,31 @@ def extract(text: str, side: Side, frame: Frame, model: LocalModel) -> Extractio
     return model.complete_json(messages, Extraction)
 
 
+def _foreign_terms(text: str, frame: Frame, from_side: Side, to: Side) -> list[str]:
+    """Terms of the side being translated away from that appear as whole words in text."""
+    padded = f" {normalize_term(text)} "
+    allowed = frame.terms(to)
+    return [t for t in sorted(frame.terms(from_side)) if t not in allowed and f" {t} " in padded]
+
+
 def map_relations(relations: list[Relation], frame: Frame, to: Side) -> MappingResult:
     from_side: Side = "target" if to == "source" else "source"
     mapped: list[Relation] = []
-    unmapped: dict[str, None] = {}
+    unmapped: dict[str, str] = {}
 
-    def translate(term: str) -> str | None:
-        if normalize_term(term) == OPERATOR:
-            return OPERATOR
+    def translate(term: str, may_be_operator: bool) -> str | None:
         entry = frame.lookup(term, from_side)
-        return None if entry is None else getattr(entry, to)
+        if entry is not None:
+            return getattr(entry, to)
+        if may_be_operator and normalize_term(term) == OPERATOR:
+            return OPERATOR
+        return None
 
     for relation in relations:
         missing: list[str] = []
-        subject = translate(relation.subject)
-        obj = translate(relation.object)
+        is_action = relation.kind == "action"
+        subject = translate(relation.subject, may_be_operator=is_action)
+        obj = translate(relation.object, may_be_operator=False)
         if subject is None:
             missing.append(relation.subject)
         if obj is None:
@@ -91,13 +101,17 @@ def map_relations(relations: list[Relation], frame: Frame, to: Side) -> MappingR
         predicate = relation.predicate
         if relation.kind == "process":
             entry = frame.lookup(relation.predicate, from_side)
-            if entry is None:
+            if entry is None or entry.kind != "process":
                 missing.append(relation.predicate)
             else:
                 predicate = getattr(entry, to)
+        elif is_action and (relation.action is None or normalize_term(relation.predicate) != normalize_term(relation.action)):
+            missing.append(relation.predicate)
+        else:
+            missing.extend(_foreign_terms(relation.predicate, frame, from_side, to))
         if missing:
             for term in missing:
-                unmapped.setdefault(term, None)
+                unmapped.setdefault(normalize_term(term), term)
             continue
         mapped.append(relation.model_copy(update={"subject": subject, "predicate": predicate, "object": obj}))
-    return MappingResult(mapped=mapped, unmapped_terms=list(unmapped))
+    return MappingResult(mapped=mapped, unmapped_terms=list(unmapped.values()))

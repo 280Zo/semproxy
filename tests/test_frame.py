@@ -23,6 +23,17 @@ def test_ref_and_terms(sample_frame):
     assert "tank" not in sample_frame.terms("source")
 
 
+def test_primary_name_beats_an_earlier_alias(sample_frame):
+    m = sample_frame.map.model_copy(deep=True)
+    m.elements[0].target_aliases = ["feed pipe"]
+    assert Frame(m).lookup("feed pipe", "target").id == "e2"
+
+
+def test_dead_provisional_entries_are_ignored(sample_frame):
+    gone = sample_frame.map.elements[1].model_copy(update={"id": "prov-9", "source": "relic", "target": "relic", "status": "rejected"})
+    assert sample_frame.with_provisional(gone).lookup("relic", "source") is None
+
+
 def test_with_provisional_is_immutable_and_lookupable(sample_frame):
     valve = sample_frame.map.elements[1].model_copy(update={
         "id": "prov-1", "source": "throttle", "target": "valve", "role": "resistance", "status": "provisional"})
