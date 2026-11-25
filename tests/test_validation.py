@@ -50,3 +50,56 @@ def test_normalize_term():
     assert normalize_term("  Storage  Array ") == "storage array"
     assert normalize_term("feed-pipe") == normalize_term("Feed Pipe")
     assert normalize_term("e1_fill!") == "e1 fill"
+
+
+def test_normalize_term_keeps_meaningful_symbols_and_unifies_unicode():
+    assert len({normalize_term("C++"), normalize_term("C#"), normalize_term("C")}) == 3
+    assert normalize_term("cafe\u0301") == normalize_term("caf\u00e9")
+    assert normalize_term("\uff34\uff41\uff4e\uff4b") == "tank"
+    assert normalize_term("!!!") == ""
+
+
+def _issues(m, vocab):
+    return [(i.code, i.entry_id) for i in validate_map(m, vocab)]
+
+
+def test_non_injective_source_reports_entry(sample_map, vocab):
+    m = sample_map.model_copy(deep=True)
+    m.elements[2].source = "Event-Stream"
+    assert ("non_injective_source", "e3") in _issues(m, vocab)
+
+
+def test_state_targets_are_injective(sample_map, vocab):
+    m = sample_map.model_copy(deep=True)
+    m.states[1].target = "Tank Below Rim"
+    assert ("non_injective_target", "s1") in _issues(m, vocab)
+
+
+def test_dangling_governs_and_transition(sample_map, vocab):
+    m = sample_map.model_copy(deep=True)
+    m.elements[3].governs = "e99"
+    m.transitions[0].to_id = "s9"
+    found = validate_map(m, vocab)
+    assert ("dangling_ref", "e4") in [(i.code, i.entry_id) for i in found]
+    assert any(i.code == "dangling_ref" and i.entry_id is None and "s0->s9" in i.message for i in found)
+
+
+def test_duplicate_id_between_element_and_process(sample_map, vocab):
+    m = sample_map.model_copy(deep=True)
+    m.processes[0].id = "e2"
+    assert ("duplicate_id", "e2") in _issues(m, vocab)
+
+
+def test_empty_term_is_flagged(sample_map, vocab):
+    m = sample_map.model_copy(deep=True)
+    m.elements[0].target_aliases = ["???"]
+    assert ("empty_term", "e1") in _issues(m, vocab)
+
+
+def test_architecture_map_elastic_boundary_is_one():
+    from semproxy.expr import evaluate
+
+    m = IsomorphismMap.model_validate_json((ROOT / "examples" / "maps" / "architecture-structural.json").read_text())
+    elastic = next(s for s in m.states if s.target == "elastic")
+    assert evaluate(elastic.condition.expr, {"e1.utilization": 0.99}) is True
+    assert evaluate(elastic.condition.expr, {"e1.utilization": 1.0}) is False

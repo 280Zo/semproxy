@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -8,12 +9,14 @@ from semproxy.laws import TargetLibrary
 from semproxy.roles import RoleVocabulary
 from semproxy.schema import Condition, IsomorphismMap
 
-_NON_WORD = re.compile(r"[^\w\s]|_")
+# "+" and "#" carry meaning in terms like "C++" and "C#", so they are kept.
+_NON_WORD = re.compile(r"[^\w\s+#]|_")
 _SPACE = re.compile(r"\s+")
 
 
 def normalize_term(term: str) -> str:
-    return _SPACE.sub(" ", _NON_WORD.sub(" ", term.casefold())).strip()
+    folded = unicodedata.normalize("NFKC", term).casefold()
+    return _SPACE.sub(" ", _NON_WORD.sub(" ", folded)).strip()
 
 
 class MapIssue(BaseModel):
@@ -27,6 +30,7 @@ class MapIssue(BaseModel):
         "dangling_ref",
         "bad_expr",
         "role_unsupported",
+        "empty_term",
     ]
     entry_id: str | None
     message: str
@@ -53,12 +57,20 @@ def validate_map(m: IsomorphismMap, vocab: RoleVocabulary, library: TargetLibrar
             issues.append(MapIssue(code="duplicate_id", entry_id=entry.id, message=f"id {entry.id!r} is used more than once"))
         seen_ids.add(entry.id)
 
+    for entry in [*m.elements, *m.processes, *m.states]:
+        for side in ("source", "target"):
+            for raw in [getattr(entry, side), *getattr(entry, f"{side}_aliases", [])]:
+                if not normalize_term(raw):
+                    issues.append(
+                        MapIssue(code="empty_term", entry_id=entry.id, message=f"{side} term {raw!r} is empty after normalization")
+                    )
+
     confirmed = [e for e in [*m.elements, *m.processes, *m.states] if e.status == "confirmed"]
     for side, code in (("source", "non_injective_source"), ("target", "non_injective_target")):
         owners: dict[str, str] = {}
         for entry in confirmed:
             terms = [getattr(entry, side), *getattr(entry, f"{side}_aliases", [])]
-            for term in {normalize_term(t) for t in terms}:
+            for term in dict.fromkeys(t for t in map(normalize_term, terms) if t):
                 if term in owners and owners[term] != entry.id:
                     issues.append(
                         MapIssue(
@@ -84,8 +96,9 @@ def validate_map(m: IsomorphismMap, vocab: RoleVocabulary, library: TargetLibrar
         dangling(process.id, "from_id", process.from_id, element_ids)
         dangling(process.id, "to_id", process.to_id, element_ids)
     for transition in m.transitions:
-        dangling(None, "transition from_id", transition.from_id, state_ids)
-        dangling(None, "transition to_id", transition.to_id, state_ids)
+        pair = f"transition {transition.from_id}->{transition.to_id}"
+        dangling(None, f"{pair} from_id", transition.from_id, state_ids)
+        dangling(None, f"{pair} to_id", transition.to_id, state_ids)
 
     def check_expr(entry_id: str | None, condition: Condition) -> None:
         if condition.expr is None:

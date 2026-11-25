@@ -47,29 +47,24 @@
       "id": "p1", "source": "depends on", "target": "bears on", "role": "junction", "from_id": "e1", "to_id": "e3",
       "status": "confirmed",
       "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Dependency is a load path."}
-    },
-    {
-      "id": "p2", "source": "fails over to", "target": "redistributes to", "role": "junction", "from_id": "e3", "to_id": "e4",
-      "status": "confirmed",
-      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Load moves to the remaining paths."}
     }
   ],
   "states": [
     {
       "id": "s0", "source": "healthy", "target": "elastic",
-      "condition": {"expr": "e1.utilization < 0.8"},
+      "condition": {"expr": "e1.utilization < 1"},
       "status": "confirmed",
-      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Recovers fully."}
+      "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Utilization (stress / yield strength) below 1.0: recovers fully."}
     },
     {
       "id": "s1", "source": "degraded", "target": "plastic",
-      "condition": {"expr": "e1.utilization >= 0.8 and e1.utilization < 1"},
+      "condition": {"expr": "e1.utilization >= 1", "text": "past the rating but still carrying load"},
       "status": "confirmed",
       "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Works but with lasting strain."}
     },
     {
       "id": "s2", "source": "down", "target": "fracture",
-      "condition": {"expr": "e1.utilization >= 1"},
+      "condition": {"text": "the member no longer carries load"},
       "status": "confirmed",
       "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-23", "rationale": "Stops carrying load."}
     },
@@ -81,11 +76,8 @@
     }
   ],
   "transitions": [
-    {"from_id": "s0", "to_id": "s1", "trigger": {"expr": "e1.utilization >= 0.8"}},
-    {"from_id": "s1", "to_id": "s2", "trigger": {"expr": "e1.utilization >= 1"}},
+    {"from_id": "s0", "to_id": "s1", "trigger": {"expr": "e1.utilization >= 1"}},
+    {"from_id": "s1", "to_id": "s2", "trigger": {"text": "load stays past the rating until the member gives way"}},
     {"from_id": "s2", "to_id": "s3", "trigger": {"text": "load redistributes onto members already near their rating"}}
-  ],
-  "breakpoints": [
-    {"target_mechanism": "resonance", "reason": "request load has no natural frequency"}
   ]
 }
