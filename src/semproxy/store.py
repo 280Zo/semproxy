@@ -1,0 +1,190 @@
+import os
+import re
+from datetime import date, datetime
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from semproxy.laws import TargetLibrary
+from semproxy.schema import IsomorphismMap, MapEntry
+
+_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_VERSION_FILE = re.compile(r"^v(\d+)\.json$")
+_SLUG_CHARS = re.compile(r"[^a-z0-9_-]+")
+
+
+class InvalidKeyError(ValueError):
+    pass
+
+
+def validate_domain_key(key: str) -> str:
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise InvalidKeyError(f"invalid key: {key!r}")
+    return key
+
+
+def target_slug(target_domain: str) -> str:
+    slug = _SLUG_CHARS.sub("-", target_domain.strip().lower()).strip("-_")
+    return validate_domain_key(slug)
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+class MapStore:
+    def __init__(self, root: Path, seed_libraries: dict[str, TargetLibrary] | None = None):
+        self.root = Path(root)
+        self._seed = dict(seed_libraries or {})
+
+    def _dir(self, domain_key: str, target_domain: str) -> Path:
+        return self.root / "maps" / validate_domain_key(domain_key) / target_slug(target_domain)
+
+    def _versions(self, directory: Path) -> list[int]:
+        if not directory.is_dir():
+            return []
+        found = (_VERSION_FILE.fullmatch(p.name) for p in directory.iterdir())
+        return sorted(int(m.group(1)) for m in found if m)
+
+    def save_map(self, m: IsomorphismMap) -> IsomorphismMap:
+        directory = self._dir(m.domain_key, m.target_domain)
+        directory.mkdir(parents=True, exist_ok=True)
+        versions = self._versions(directory)
+        saved = m.model_copy(deep=True, update={"version": (versions[-1] + 1) if versions else 1})
+        with open(directory / f"v{saved.version}.json", "x", encoding="utf-8") as fh:
+            fh.write(saved.model_dump_json(indent=2))
+        return saved
+
+    def latest(self, domain_key: str, target_domain: str) -> IsomorphismMap | None:
+        versions = self._versions(self._dir(domain_key, target_domain))
+        return self.get(domain_key, target_domain, versions[-1]) if versions else None
+
+    def get(self, domain_key: str, target_domain: str, version: int) -> IsomorphismMap:
+        path = self._dir(domain_key, target_domain) / f"v{int(version)}.json"
+        return IsomorphismMap.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def targets(self, domain_key: str) -> list[str]:
+        directory = self.root / "maps" / validate_domain_key(domain_key)
+        if not directory.is_dir():
+            return []
+        names = []
+        for sub in directory.iterdir():
+            versions = self._versions(sub)
+            if versions:
+                m = IsomorphismMap.model_validate_json((sub / f"v{versions[-1]}.json").read_text(encoding="utf-8"))
+                names.append(m.target_domain)
+        return sorted(names)
+
+    def has_domain(self, domain_key: str) -> bool:
+        return bool(self.targets(domain_key))
+
+    def save_library(self, lib: TargetLibrary) -> None:
+        _atomic_write(self.root / "libraries" / f"{target_slug(lib.domain)}.json", lib.model_dump_json(indent=2))
+
+    def libraries(self) -> dict[str, TargetLibrary]:
+        merged = dict(self._seed)
+        directory = self.root / "libraries"
+        if directory.is_dir():
+            for path in sorted(directory.glob("*.json")):
+                lib = TargetLibrary.model_validate_json(path.read_text(encoding="utf-8"))
+                if lib.domain in merged:
+                    raise ValueError(f"target library {lib.domain!r} is defined more than once")
+                merged[lib.domain] = lib
+        return merged
+
+
+class Proposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    domain_key: str
+    target_domain: str
+    entry: MapEntry
+    rationale: str
+    session_id: str | None
+    created_at: datetime
+    status: Literal["pending", "confirmed", "rejected"] = "pending"
+    curator_comment: str | None = None
+
+
+class ProposalQueue:
+    def __init__(self, root: Path):
+        self.root = Path(root) / "proposals"
+
+    def _path(self, domain_key: str) -> Path:
+        return self.root / f"{validate_domain_key(domain_key)}.jsonl"
+
+    def _load(self, domain_key: str) -> list[Proposal]:
+        path = self._path(domain_key)
+        if not path.exists():
+            return []
+        lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [Proposal.model_validate_json(line) for line in lines]
+
+    def _save(self, domain_key: str, proposals: list[Proposal]) -> None:
+        _atomic_write(self._path(domain_key), "".join(p.model_dump_json() + "\n" for p in proposals))
+
+    def add(self, p: Proposal) -> None:
+        proposals = self._load(p.domain_key)
+        if any(existing.id == p.id for existing in proposals):
+            raise ValueError(f"proposal id {p.id!r} already exists")
+        self._save(p.domain_key, [*proposals, p])
+
+    def pending(self, domain_key: str) -> list[Proposal]:
+        return [p for p in self._load(domain_key) if p.status == "pending"]
+
+    def _find(self, proposal_id: str) -> tuple[str, list[Proposal], int]:
+        if self.root.is_dir():
+            for path in sorted(self.root.glob("*.jsonl")):
+                domain_key = path.stem
+                proposals = self._load(domain_key)
+                for index, p in enumerate(proposals):
+                    if p.id == proposal_id:
+                        return domain_key, proposals, index
+        raise KeyError(proposal_id)
+
+    def resolve(
+        self,
+        proposal_id: str,
+        decision: Literal["confirm", "reject"],
+        store: MapStore,
+        edited: MapEntry | None = None,
+    ) -> IsomorphismMap | None:
+        domain_key, proposals, index = self._find(proposal_id)
+        proposal = proposals[index]
+        if proposal.status != "pending":
+            raise ValueError(f"proposal {proposal_id!r} is already {proposal.status}")
+        if decision not in ("confirm", "reject"):
+            raise ValueError(f"unknown decision: {decision!r}")
+
+        if decision == "reject":
+            proposals[index] = proposal.model_copy(update={"status": "rejected"})
+            self._save(domain_key, proposals)
+            return None
+
+        latest = store.latest(proposal.domain_key, proposal.target_domain)
+        if latest is None:
+            raise ValueError(f"no map for {proposal.domain_key!r} / {proposal.target_domain!r}")
+        new_version = latest.version + 1
+        entry = (edited or proposal.entry).model_copy(deep=True)
+        entry.status = "confirmed"
+        entry.provenance = entry.provenance.model_copy(update={"confirmed_by": "user", "confirmed_at": date.today()})
+
+        updated = latest.model_copy(deep=True)
+        lists = {"element": updated.elements, "process": updated.processes, "state": updated.states}
+        existing = [e for group in lists.values() for e in group if e.id == entry.id]
+        if existing:
+            for old in existing:
+                if old.status == "confirmed":
+                    old.status = "deprecated"
+            entry.id = f"{entry.id}@v{new_version}"
+        lists[entry.kind].append(entry)
+
+        saved = store.save_map(updated)
+        proposals[index] = proposal.model_copy(update={"status": "confirmed"})
+        self._save(domain_key, proposals)
+        return saved
