@@ -103,6 +103,53 @@ def test_chat_runs_a_turn_and_prints_flags(tmp_path, monkeypatch, capsys, sample
     assert "[error] role_consistency:" in out
 
 
+def _curated(tmp_path, sample_map):
+    MapStore(tmp_path).save_map(sample_map)
+
+
+@pytest.mark.parametrize("session", ["0" * 32, "not-an-id"])
+def test_chat_rejects_a_missing_or_malformed_session(tmp_path, capsys, sample_map, session):
+    _curated(tmp_path, sample_map)
+    rc = main(["chat", "--domain", "data-capture", "--data-dir", str(tmp_path), "--session", session,
+               "--hosted", _mock(tmp_path, [])])
+    assert rc == 2 and "No session" in capsys.readouterr().out
+
+
+def test_chat_rejects_a_session_from_another_domain(tmp_path, capsys, sample_map):
+    from semproxy.frame import Frame
+    from semproxy.session import SessionStore
+
+    _curated(tmp_path, sample_map)
+    other = sample_map.model_copy(update={"domain_key": "other-domain"})
+    MapStore(tmp_path).save_map(other)
+    ss = SessionStore(tmp_path)
+    st = ss.create("other-domain", Frame(other))
+    ss.save(st)
+    rc = main(["chat", "--domain", "data-capture", "--data-dir", str(tmp_path), "--session", st.session_id,
+               "--hosted", _mock(tmp_path, [])])
+    assert rc == 2 and "belongs to domain 'other-domain'" in capsys.readouterr().out
+
+
+def test_chat_rejects_missing_mock_or_constraints_file(tmp_path, capsys, sample_map):
+    _curated(tmp_path, sample_map)
+    assert main(["chat", "--domain", "data-capture", "--data-dir", str(tmp_path), "--hosted", f"mock:{tmp_path}/nope.json"]) == 2
+    assert "Cannot read the mock reply file" in capsys.readouterr().out
+    assert main(["chat", "--domain", "data-capture", "--data-dir", str(tmp_path), "--constraints", str(tmp_path / "nope.json"),
+                 "--hosted", _mock(tmp_path, [])]) == 2
+    assert "Cannot read the constraints file" in capsys.readouterr().out
+
+
+def test_curate_failure_is_a_clean_message_without_reply_text(tmp_path, capsys):
+    describe = tmp_path / "d.txt"
+    describe.write_text("x")
+    rc = main(["curate", "--domain", "data-capture", "--describe", str(describe), "--data-dir", str(tmp_path),
+               "--hosted", _mock(tmp_path, ["SECRET-REPLY not json", "SECRET-REPLY again"])])
+    out = capsys.readouterr().out
+    assert rc == 1 and "curate stopped (HostedModelError)" in out and "SECRET-REPLY" not in out
+    assert main(["curate", "--domain", "data-capture", "--describe", str(tmp_path / "missing.txt"),
+                 "--data-dir", str(tmp_path), "--hosted", _mock(tmp_path, [])]) == 1
+
+
 def test_chat_reports_a_model_error_and_keeps_going(tmp_path, monkeypatch, capsys, sample_map):
     MapStore(tmp_path).save_map(sample_map)
 
@@ -115,4 +162,5 @@ def test_chat_reports_a_model_error_and_keeps_going(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(cli, "build_local", lambda url: Down())
     _inputs(monkeypatch, "hello", ":quit")
     rc = main(["chat", "--domain", "data-capture", "--data-dir", str(tmp_path), "--hosted", _mock(tmp_path, [])])
-    assert rc == 0 and "Model error" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert rc == 0 and "Model error (LocalModelError)" in out and "down" not in out

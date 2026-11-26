@@ -11,7 +11,7 @@ from semproxy.laws import load_libraries
 from semproxy.llm import HostedModelError, LlamaCppClient, LocalModelError
 from semproxy.proxy import SemanticProxy
 from semproxy.roles import load_role_vocabulary
-from semproxy.selector import NoAdequateAnalogyError, UnknownDomainError
+from semproxy.selector import NoAdequateAnalogyError
 from semproxy.session import SessionStore
 from semproxy.store import InvalidKeyError, MapStore, ProposalQueue, validate_domain_key
 
@@ -44,12 +44,15 @@ class _MockHosted:
         self.path = path
         self._replies: list[str] | None = None
 
+    def load(self) -> None:
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
+            raise ValueError("the mock file must be a JSON list of strings")
+        self._replies = data
+
     def __call__(self) -> _SharedScript:
         if self._replies is None:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
-                raise ValueError("the mock file must be a JSON list of strings")
-            self._replies = data
+            self.load()
         return _SharedScript(self._replies)
 
 
@@ -156,20 +159,19 @@ def _print_report(result) -> None:
         print("switch suggested: type :switch to restate the problem in another analogy")
 
 
-def _chat(args, proxy: SemanticProxy) -> int:
-    telemetry = load_telemetry(args.constraints) if args.constraints else Telemetry()
+def _chat(args, proxy: SemanticProxy, telemetry: Telemetry) -> int:
     session_id = args.session
     while True:
         try:
             line = input("> ").strip()
-        except EOFError:
+        except (EOFError, KeyboardInterrupt):
             return 0
         if not line:
             continue
         if line in (":quit", ":q"):
             return 0
         try:
-            if line.startswith(":switch"):
+            if line == ":switch" or line.startswith(":switch "):
                 if session_id is None:
                     print("Nothing to switch yet.")
                     continue
@@ -186,9 +188,10 @@ def _chat(args, proxy: SemanticProxy) -> int:
         except NoAdequateAnalogyError as exc:
             print(f"No analogy covers enough of this. Uncovered: {', '.join(exc.uncovered) or '(none)'}")
         except (LocalModelError, HostedModelError) as exc:
-            print(f"Model error: {exc}")
-        except ValueError as exc:
-            print(f"Error: {exc}")
+            # Exception text can quote model output, so only its type is shown.
+            print(f"Model error ({type(exc).__name__}); nothing was saved for this turn.")
+        except (ValueError, OSError) as exc:
+            print(f"Error ({type(exc).__name__}); nothing was saved for this turn.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -209,19 +212,40 @@ def main(argv: list[str] | None = None) -> int:
     queue = ProposalQueue(args.data_dir)
     sessions = SessionStore(args.data_dir)
 
-    if args.command == "curate":
-        return _curate(args, store, vocab, libraries, factory)
-    if args.command == "review":
-        return _review(args, store, queue, sessions, vocab, libraries, factory)
+    if args.command in ("curate", "review"):
+        try:
+            factory.load()
+            if args.command == "curate":
+                return _curate(args, store, vocab, libraries, factory)
+            return _review(args, store, queue, sessions, vocab, libraries, factory)
+        except (OSError, ValueError, HostedModelError, LocalModelError) as exc:
+            print(f"{args.command} stopped ({type(exc).__name__}); confirmed work so far is kept.")
+            return 1
 
     if not store.has_domain(args.domain):
         print(f"Domain '{args.domain}' has no confirmed map. Run: semproxy curate --domain {args.domain} --describe <file>")
         return 2
-    proxy = SemanticProxy(store, queue, sessions, libraries, vocab, build_local(args.local_url), factory)
     try:
-        return _chat(args, proxy)
-    except UnknownDomainError:
+        factory.load()
+    except (OSError, ValueError):
+        print(f"Cannot read the mock reply file {factory.path}.")
         return 2
+    try:
+        telemetry = load_telemetry(args.constraints) if args.constraints else Telemetry()
+    except (OSError, ValueError):
+        print(f"Cannot read the constraints file {args.constraints}.")
+        return 2
+    if args.session is not None:
+        try:
+            state = sessions.load(args.session)
+        except (InvalidKeyError, OSError, ValueError):
+            print(f"No session {args.session!r} found.")
+            return 2
+        if state.domain_key != args.domain:
+            print(f"Session {args.session} belongs to domain {state.domain_key!r}, not {args.domain!r}.")
+            return 2
+    proxy = SemanticProxy(store, queue, sessions, libraries, vocab, build_local(args.local_url), factory)
+    return _chat(args, proxy, telemetry)
 
 
 if __name__ == "__main__":
