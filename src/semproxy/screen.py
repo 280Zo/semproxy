@@ -12,7 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from semproxy.llm.base import LocalModel, LocalModelError, Message
+from semproxy.llm.base import LocalModel, Message
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,8 @@ class HarmScreen:
     def __init__(self, model: LocalModel, categories: list[str] | dict[str, str], log_path: Path):
         self.model = model
         self.categories = dict(categories) if isinstance(categories, dict) else {c: "" for c in categories}
+        if not self.categories:
+            raise ValueError("a harm screen needs at least one category")
         self.log_path = Path(log_path)
 
     def _messages(self, text: str) -> list[Message]:
@@ -59,10 +61,13 @@ class HarmScreen:
     def check(self, text: str, session_id: str | None) -> ScreenVerdict:
         try:
             verdict = self.model.complete_json(self._messages(text), ScreenVerdict)
-        except LocalModelError:
+            if not isinstance(verdict, ScreenVerdict):
+                raise TypeError("the screen model returned something other than a verdict")
+        except Exception:  # noqa: BLE001 - any failure of the screen must refuse, never allow
+            log.warning("harm screen failed; refusing the request")
             verdict = ScreenVerdict(allowed=False, category="screen_error")
         else:
-            if verdict.allowed:
+            if verdict.allowed is True:
                 return ScreenVerdict(allowed=True)
             if verdict.category not in self.categories:
                 verdict = ScreenVerdict(allowed=False, category="unspecified")
@@ -70,7 +75,11 @@ class HarmScreen:
         return verdict
 
     def _log(self, category: str, session_id: str | None) -> None:
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
         record = {"at": datetime.now().isoformat(timespec="seconds"), "session_id": session_id, "category": category}
-        with open(self.log_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record) + "\n")
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.log_path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record) + "\n")
+        except OSError:
+            # The refusal stands even when it cannot be recorded.
+            log.warning("could not write the refusal log")

@@ -90,6 +90,7 @@ As a release gate, the proxy refuses to start with a real hosted model unless a 
 - The leak check matches whole words and number forms. It catches "storage array" and "46" but not "storage arrays" or a paraphrase.
 - The verifier reads sentence structure, not negation. "The tank is not full" still names the failure state.
 - Early sessions on a topic need more confirmations. The share falls as the vocabulary grows, and `semproxy review` shows it.
+- The harm screen judges each message on its own, without the session's history.
 - The curator session sees both domains. That suits bias isolation, but it rules out using semproxy to keep a topic confidential.
 
 ## Data

@@ -70,17 +70,14 @@ class SemanticProxy:
     ):
         # Release gate: a real hosted model hides the topic from the provider's own safety checks,
         # so it is only allowed when the proxy screens requests itself.
-        probe = hosted_factory()
-        if screen is None and not getattr(probe, "is_test_double", False):
-            raise ReleaseGateError("a real hosted model needs a harm screen")
-        self._probe: HostedModel | None = probe
         self.screen = screen
+        self.hosted_factory = hosted_factory
+        self._probe: HostedModel | None = self._gated(hosted_factory())
         self.store = store
         self.queue = queue
         self.sessions = sessions
         self.libraries = libraries
         self.local = local
-        self.hosted_factory = hosted_factory
         self.switch_policy = switch_policy or SwitchPolicy()
         self.teacher = Teacher(local, vocab, libraries)
         self.selector = FrameSelector(store, libraries, local, self.teacher)
@@ -104,12 +101,18 @@ class SemanticProxy:
         self.sessions.save(state)
         return state
 
+    def _gated(self, hosted: HostedModel) -> HostedModel:
+        """Every hosted instance passes the release gate, not just the first one."""
+        if self.screen is None and getattr(hosted, "is_test_double", False) is not True:
+            raise ReleaseGateError("a real hosted model needs a harm screen")
+        return hosted
+
     def _new_hosted(self) -> HostedModel:
         # The instance built for the release-gate probe serves the first session that needs one.
         if self._probe is not None:
             probe, self._probe = self._probe, None
             return probe
-        return self.hosted_factory()
+        return self._gated(self.hosted_factory())
 
     def _hosted_for(self, session_id: str) -> HostedModel:
         if session_id not in self._hosted:
