@@ -36,6 +36,8 @@ class SessionState(_Model):
     frame_history: list[FrameRef]
     provisional: list[Proposal] = []
     hosted_history: list[Message] = []
+    # Measurement names and raw values seen in this session, kept so later switches can protect them too.
+    secret_terms: list[str] = []
     turns: list[TurnRecord] = []
     created_at: datetime
 

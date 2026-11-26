@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from datetime import datetime
 
@@ -8,8 +9,8 @@ from semproxy.decoder import Decoder, DecodedTurn
 from semproxy.encoder import EncodedTurn, Encoder, LeakError, find_leaks, secrets_for
 from semproxy.frame import Frame
 from semproxy.laws import TargetLibrary
-from semproxy.llm.base import HostedModel, LocalModel, Message
-from semproxy.prompts import build_reasoning_messages
+from semproxy.llm.base import HostedModel, HostedModelError, LocalModel, LocalModelError, Message
+from semproxy.prompts import build_reasoning_messages, restatement_messages
 from semproxy.roles import RoleVocabulary
 from semproxy.schema import Constraint
 from semproxy.selector import FrameSelector, NoAdequateAnalogyError
@@ -17,6 +18,8 @@ from semproxy.session import SessionState, SessionStore, SwitchPolicy, TurnRecor
 from semproxy.store import MapStore, Proposal, ProposalQueue
 from semproxy.teacher import Teacher
 from semproxy.verifier import CheckResult, Verifier, VerificationReport, check_dual_agreement
+
+log = logging.getLogger(__name__)
 
 
 class TurnResult(BaseModel):
@@ -44,6 +47,13 @@ def _merge_trailing_users(messages: list[Message]) -> list[Message]:
     return messages
 
 
+def _guard(messages: list[Message], frame: Frame, secrets: set[str]) -> None:
+    """Last check on everything about to reach the hosted model, history included."""
+    leaked = find_leaks("\n".join(m.content for m in messages), frame, secrets)
+    if leaked:
+        raise LeakError(leaked)
+
+
 class SemanticProxy:
     def __init__(
         self,
@@ -54,7 +64,7 @@ class SemanticProxy:
         vocab: RoleVocabulary,
         local: LocalModel,
         hosted_factory: Callable[[], HostedModel],
-        switch_policy: SwitchPolicy = SwitchPolicy(),
+        switch_policy: SwitchPolicy | None = None,
     ):
         self.store = store
         self.queue = queue
@@ -62,7 +72,7 @@ class SemanticProxy:
         self.libraries = libraries
         self.local = local
         self.hosted_factory = hosted_factory
-        self.switch_policy = switch_policy
+        self.switch_policy = switch_policy or SwitchPolicy()
         self.teacher = Teacher(local, vocab, libraries)
         self.selector = FrameSelector(store, libraries, local, self.teacher)
         self.encoder = Encoder(local, self.teacher)
@@ -105,10 +115,7 @@ class SemanticProxy:
         library = self._library(frame)
         encoded, frame = self.encoder.encode(user_text, frame, constraints, library, secrets, session_id)
         messages = _merge_trailing_users(build_reasoning_messages(encoded, library, history))
-        outgoing = "\n".join(m.content for m in messages)
-        leaked = find_leaks(outgoing, frame, secrets | secrets_for(frame, constraints))
-        if leaked:
-            raise LeakError(leaked)
+        _guard(messages, frame, secrets | secrets_for(frame, constraints))
         answer = hosted.chat(messages)
         decoded, frame = self.decoder.decode(answer, frame, session_id)
         return encoded, decoded, frame, [*messages, Message(role="assistant", content=answer)], answer
@@ -119,7 +126,8 @@ class SemanticProxy:
         frame = self.sessions.frame_for(state, self.store)
         telemetry = telemetry or Telemetry()
         constraints = ConstraintInjector().inject(telemetry, frame)
-        secrets = _measurement_secrets(telemetry) | secrets_for(frame, constraints)
+        state.secret_terms = sorted(set(state.secret_terms) | _measurement_secrets(telemetry))
+        secrets = set(state.secret_terms) | secrets_for(frame, constraints)
 
         encoded, decoded, frame, history, answer = self._round_trip(
             user_text, frame, constraints, secrets, session_id, state.hosted_history, self._hosted_for(session_id)
@@ -157,17 +165,39 @@ class SemanticProxy:
             session_id=session_id,
         )
 
-    def _dual_check(self, user_text, state, frame, telemetry, secrets, decoded, report):
+    def _dual_check(
+        self,
+        user_text: str,
+        state: SessionState,
+        frame: Frame,
+        telemetry: Telemetry,
+        secrets: set[str],
+        decoded: DecodedTurn,
+        report: VerificationReport,
+    ) -> tuple[VerificationReport, list[Proposal]]:
+        """Opt-in and advisory: a failure here is reported, never allowed to discard the primary answer."""
+
+        def skipped(note: str) -> tuple[VerificationReport, list[Proposal]]:
+            result = CheckResult(name="dual_analogy", status="skipped", note=note)
+            return report.model_copy(update={"results": [*report.results, result]}), []
+
         try:
             alt = self.selector.select(user_text, state.domain_key, exclude={frame.map.target_domain})
         except NoAdequateAnalogyError:
-            skipped = CheckResult(name="dual_analogy", status="skipped", note="no second analogy is available")
-            return report.model_copy(update={"results": [*report.results, skipped]}), []
+            return skipped("no second analogy is available")
+        except LocalModelError:
+            return skipped("the local model could not select a second analogy")
         alt_constraints = ConstraintInjector().inject(telemetry, alt)
-        alt_secrets = secrets | secrets_for(alt, alt_constraints)
-        alt_encoded, alt_decoded, _, _, _ = self._round_trip(
-            user_text, alt, alt_constraints, alt_secrets, state.session_id, [], self.hosted_factory()
-        )
+        try:
+            alt_encoded, alt_decoded, _, _, _ = self._round_trip(
+                user_text, alt, alt_constraints, secrets | secrets_for(alt, alt_constraints), state.session_id, [],
+                self.hosted_factory(),
+            )
+        except LeakError:
+            return skipped("the second analogy could not be written without leaking")
+        except (HostedModelError, LocalModelError) as exc:
+            log.warning("dual-analogy check failed: %s", type(exc).__name__)
+            return skipped("the second analogy's round trip failed")
         result = check_dual_agreement(decoded.source_relations, alt_decoded.source_relations)
         return report.model_copy(update={"results": [*report.results, result]}), [*alt_encoded.proposals, *alt_decoded.proposals]
 
@@ -178,11 +208,7 @@ class SemanticProxy:
         self._refresh_provisional(state)
         current = state.current_frame_ref.target_domain
         history = "\n\n".join(f"Question: {t.user_text}\nAnswer: {t.source_answer}" for t in state.turns)
-        restated = self.local.complete_text([
-            Message(role="system", content="Restate the problem discussed below as one self-contained problem statement, "
-                    "including what is already known. Use the original terms."),
-            Message(role="user", content=history or "(no turns yet)"),
-        ]).strip()
+        restated = self.local.complete_text(restatement_messages(history)).strip()
 
         if target_domain is not None:
             m = self.store.latest(state.domain_key, target_domain)
@@ -191,11 +217,16 @@ class SemanticProxy:
             new_frame = Frame(m)
         else:
             new_frame = self.selector.select(restated, state.domain_key, exclude={current})
+        pending = tuple(p.entry for p in state.provisional
+                        if p.target_domain == new_frame.map.target_domain and p.status != "rejected")
+        new_frame = Frame(new_frame.map, pending)
 
-        secrets = secrets_for(new_frame) | secrets_for(self.sessions.frame_for(state, self.store))
+        secrets = set(state.secret_terms) | secrets_for(new_frame)
         library = self._library(new_frame)
-        encoded, _ = self.encoder.encode(restated, new_frame, [], library, secrets, session_id)
-        system = build_reasoning_messages(encoded, library, [])[0]
+        encoded, new_frame = self.encoder.encode(restated, new_frame, [], library, secrets, session_id)
+        opening = build_reasoning_messages(encoded, library, [])
+        _guard(opening, new_frame, secrets)
+        system = opening[0]
         for proposal in encoded.proposals:
             self.queue.add(proposal)
         state = apply_switch(state, new_frame, encoded.target_text, system)

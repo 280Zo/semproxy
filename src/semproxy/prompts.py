@@ -91,6 +91,15 @@ Give each recommended action explicitly, as one of: raise a limit, lower a limit
     return [Message(role="system", content=system), Message(role="user", content=encoded.target_text)]
 
 
+def restatement_messages(turns_text: str) -> list[Message]:
+    """For the LOCAL model only: the problem so far, restated in source terms before a switch."""
+    return [
+        Message(role="system", content="Restate the problem discussed below as one self-contained problem statement, "
+                "including what is already known. Use the original terms."),
+        Message(role="user", content=turns_text or "(no turns yet)"),
+    ]
+
+
 def draft_map_schema() -> dict:
     return IsomorphismMap.model_json_schema()
 

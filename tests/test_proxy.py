@@ -115,8 +115,117 @@ def test_switch_uses_fresh_hosted_session(proxy_env_factory, sample_map):
     assert call[0].role == "system" and "hydraulics" in call[0].content
     assert [m.role for m in call] == ["system", "user"]
     text = "\n".join(m.content for m in call).lower()
-    for gone in ["capacitor", "supply wire", "electrical"]:
+    for gone in ["capacitor", "supply wire", "electrical", "event stream", "storage array", "writer", "data-capture", "data capture"]:
         assert gone not in text
+
+
+def test_switch_without_a_target_selects_another_analogy(proxy_env_factory, sample_map):
+    p, _, _ = proxy_env_factory([START, "restated", START, ENC, REALIZE], [], extra_maps=[electrical_variant(sample_map)])
+    st = p.start("data-capture", "x")
+    assert p.switch(st.session_id).current_frame_ref.target_domain == "hydraulics"
+
+
+def test_switch_protects_measurements_from_earlier_turns(proxy_env_factory, sample_map):
+    # The restated problem carries a raw value from an earlier turn; the relation holding it is dropped.
+    leaky = _x(relations=[Relation(subject="event stream", predicate="peaks at 4600", object="storage array", kind="causal")])
+    restated = "The event stream peaks at 4600 into the storage array."
+    tel = Telemetry(measurements=[Measurement(name="peak_rate", value=4600, unit="ev")])
+    p, _, _ = proxy_env_factory([START, *TURN_E, restated, leaky], [["Raise the breakdown voltage."]],
+                                extra_maps=[electrical_variant(sample_map)])
+    st = p.start("data-capture", "x")
+    p.turn(st.session_id, "first", telemetry=tel)
+    assert "4600" in p.sessions.load(st.session_id).secret_terms
+    before = p.sessions.load(st.session_id)
+    turn = p.switch(st.session_id, "hydraulics")
+    hosted_text = "\n".join(m.content for m in turn.hosted_history)
+    assert "4600" not in hosted_text
+    assert len(before.frame_history) == 1
+
+
+def test_proxy_guard_blocks_a_leak_in_history_and_saves_nothing(proxy_env_factory):
+    from semproxy.encoder import LeakError
+    from semproxy.llm import Message
+
+    p, _, made = proxy_env_factory([START, ENC, REALIZE], [[ANSWER]])
+    st = p.start("data-capture", "x")
+    state = p.sessions.load(st.session_id)
+    state.hosted_history = [Message(role="system", content="s"), Message(role="user", content="about the storage array"),
+                            Message(role="assistant", content="ok")]
+    p.sessions.save(state)
+    with pytest.raises(LeakError):
+        p.turn(st.session_id, "q")
+    assert made == [] or made[0].calls == []
+    assert p.sessions.load(st.session_id).turns == []
+
+
+def test_hosted_failure_leaves_session_and_queue_untouched(proxy_env_factory):
+    from semproxy.llm import HostedModelError
+    from semproxy.teacher import TermProposal
+
+    class Down:
+        is_test_double = True
+
+        def chat(self, messages):
+            raise HostedModelError("down")
+
+    throttle = Relation(subject="throttle", predicate="limits", object="event stream", kind="causal")
+    enc = _x(relations=[*ENC.relations, throttle], terms=[*ENC.terms, "throttle"])
+    proposal = TermProposal(role="resistance", target_term="valve", source_term="throttle", rationale="")
+    p, _, _ = proxy_env_factory([START, enc, proposal, REALIZE], hosted_factory=lambda: Down())
+    st = p.start("data-capture", "x")
+    with pytest.raises(HostedModelError):
+        p.turn(st.session_id, "q")
+    after = p.sessions.load(st.session_id)
+    assert after.turns == [] and after.provisional == [] and after.hosted_history == []
+    assert p.queue.pending("data-capture") == []
+
+
+def test_rejected_proposal_is_refreshed_and_dropped_from_the_frame(proxy_env_factory):
+    from semproxy.teacher import TermProposal
+
+    throttle = Relation(subject="throttle", predicate="limits", object="event stream", kind="causal")
+    enc = _x(relations=[*ENC.relations, throttle], terms=[*ENC.terms, "throttle"])
+    proposal = TermProposal(role="resistance", target_term="valve", source_term="throttle", rationale="")
+    p, _, _ = proxy_env_factory([START, enc, proposal, REALIZE, DEC, PROSE, REREAD, *TURN], [[ANSWER, ANSWER]])
+    st = p.start("data-capture", "x")
+    first = p.turn(st.session_id, "a throttle limits the stream")
+    p.queue.resolve(first.proposals[0].id, "reject", p.store)
+    p.turn(st.session_id, "again")
+    state = p.sessions.load(st.session_id)
+    assert state.provisional[0].status == "rejected"
+    assert p.sessions.frame_for(state, p.store).lookup("valve", "target") is None
+
+
+def test_dual_disagreement_is_flagged_through_the_proxy(proxy_env_factory, sample_map):
+    other = _x(relations=[_state("tank", "tank rim"), _act("pipe rating")])
+    local = [START, *TURN_E, START, ENC, REALIZE, other, "Raise the bandwidth limit."]
+    p, _, _ = proxy_env_factory(local, [["Raise the breakdown voltage."], ["Raise the pipe rating."]],
+                                extra_maps=[electrical_variant(sample_map)])
+    st = p.start("data-capture", "x")
+    r = p.turn(st.session_id, "q", dual=True)
+    assert r.report.result("dual_analogy").flags[0].severity == "warn"
+
+
+def test_failed_dual_round_trip_keeps_the_primary_answer(proxy_env_factory, sample_map):
+    from semproxy.llm import HostedModelError
+
+    class Down:
+        is_test_double = True
+
+        def chat(self, messages):
+            raise HostedModelError("down")
+
+    hosted = iter([None, Down()])
+    from semproxy.llm import ScriptedHosted
+
+    first = ScriptedHosted(["Raise the breakdown voltage."])
+    p, _, _ = proxy_env_factory([START, *TURN_E, START, ENC, REALIZE], extra_maps=[electrical_variant(sample_map)],
+                                hosted_factory=lambda: first if next(hosted) is None else Down())
+    st = p.start("data-capture", "x")
+    r = p.turn(st.session_id, "q", dual=True)
+    assert r.source_answer == PROSE
+    assert r.report.result("dual_analogy").status == "skipped"
+    assert len(p.sessions.load(st.session_id).turns) == 1
 
 
 def test_dual_check_appends_result(proxy_env_factory, sample_map):
