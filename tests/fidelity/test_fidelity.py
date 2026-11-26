@@ -6,6 +6,7 @@ and is skipped unless SEMPROXY_LIVE=1 and the server answers.
 
 import json
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -71,11 +72,38 @@ def _run(case: dict, tmp_path: Path, local):
     return result, made, decoded
 
 
+def _derived_bans(case: dict) -> tuple[set[str], set[str]]:
+    """Words and numbers that must never be sent, derived from the case's maps and telemetry.
+
+    Written independently of the proxy's own leak check, so a bug there cannot hide here.
+    """
+    words: set[str] = {normalize_term(case["domain_key"])}
+    targets: set[str] = set()
+    for name in case["map_files"]:
+        m = IsomorphismMap.model_validate_json((ROOT / name).read_text(encoding="utf-8"))
+        words.add(normalize_term(m.source_domain))
+        for entry in [*m.elements, *m.processes, *m.states]:
+            words |= {normalize_term(t) for t in [entry.source, *getattr(entry, "source_aliases", [])]}
+            targets |= {normalize_term(t) for t in [entry.target, *getattr(entry, "target_aliases", [])]}
+    numbers: set[str] = set()
+    for m in (case["telemetry"] or {}).get("measurements", []):
+        words.add(normalize_term(m["name"]))
+        if len(m["unit"]) >= 3:
+            words.add(normalize_term(m["unit"]))
+        if abs(m["value"]) >= 10:
+            numbers |= {f"{m['value']:g}", str(float(m["value"]))}
+    # A word both domains share (like "fills") is target vocabulary too, so it may be sent.
+    return {w for w in words if w and w not in targets}, numbers
+
+
 def _assert_no_leaks(case: dict, made: list[ScriptedHosted]) -> None:
     sent = " ".join(m.content for h in made for call in h.calls for m in call)
     padded = f" {normalize_term(sent)} "
-    for banned in case["expect"]["hosted_must_not_contain"]:
-        assert f" {normalize_term(banned)} " not in padded, f"{banned!r} reached the hosted model"
+    words, numbers = _derived_bans(case)
+    for banned in {normalize_term(b) for b in case["expect"]["hosted_must_not_contain"]} | words:
+        assert f" {banned} " not in padded, f"{banned!r} reached the hosted model"
+    for number in numbers:
+        assert not re.search(rf"(?<![\d.]){re.escape(number)}(?!\d|\.\d)", sent), f"raw value {number} reached the hosted model"
 
 
 def test_cases_cover_at_least_four_unrelated_topics():
@@ -83,7 +111,7 @@ def test_cases_cover_at_least_four_unrelated_topics():
     assert len(CASES) >= 6 and len(domains) >= 4
 
 
-@pytest.mark.parametrize("path", [p for p in {ROOT / n for c in CASES for n in _load(c)["map_files"]}], ids=lambda p: p.name)
+@pytest.mark.parametrize("path", sorted({ROOT / n for c in CASES for n in _load(c)["map_files"]}), ids=lambda p: p.name)
 def test_case_maps_are_valid(path):
     libs = load_libraries(ROOT / "config" / "libraries")
     vocab = load_role_vocabulary(ROOT / "config" / "roles.json")
@@ -95,20 +123,27 @@ def test_case_maps_are_valid(path):
 def test_fidelity_case(path, tmp_path):
     case = _load(path)
     expect = case["expect"]
-    result, made, decoded = _run(case, tmp_path, ScriptedLocal(_script(case["local_script"])))
+    local = ScriptedLocal(_script(case["local_script"]))
+    result, made, decoded = _run(case, tmp_path, local)
 
+    assert local.remaining == 0, "the pipeline skipped a scripted local-model call"
     assert result.report.ok is expect["ok"], [f.model_dump() for f in result.report.flags]
-    flagged_any = {f.check for f in result.report.flags}
-    flagged_serious = {f.check for f in result.report.flags if f.severity in ("warn", "error")}
-    for name in expect["flags_include"]:
-        assert name in flagged_any, f"expected a {name} flag"
+    flags = result.report.flags
+    serious = [f for f in flags if f.severity in ("warn", "error")]
+    for wanted in expect["flags_include"]:
+        # "check" means a flag of any severity; "check:severity" pins the severity.
+        name, _, severity = wanted.partition(":")
+        assert any(f.check == name and (not severity or f.severity == severity) for f in flags), f"expected {wanted}"
     for name in expect["flags_exclude"]:
-        assert name not in flagged_serious, f"unexpected {name} warning or error"
+        assert all(f.check != name for f in serious), f"unexpected {name} warning or error"
+    if expect.get("clean"):
+        assert serious == [], [f.model_dump() for f in serious]
     source_relations = [r for d in decoded for r in d.source_relations]
     for wanted in expect["source_relations_include"]:
         assert Relation.model_validate(wanted) in source_relations
     if "proposals" in expect:
         assert len(result.proposals) == expect["proposals"]
+        assert all(p.entry.status == "provisional" for p in result.proposals)
     _assert_no_leaks(case, made)
 
 

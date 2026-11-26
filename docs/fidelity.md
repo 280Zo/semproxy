@@ -13,7 +13,9 @@ They live in `tests/fidelity/cases/`. The maps they use are in `examples/maps/` 
 | 05 | data capture → hydraulics | An unmapped word gets a provisional mapping, the turn completes, and conclusions that use it are marked |
 | 06 | team backlog → hydraulics (stock and flow) | A non-technical problem passes cleanly |
 
-Every case also lists words that must never reach the hosted model.
+Every case also checks that no original-topic word reaches the hosted model. The banned list is derived from the case's maps (every source term and alias, except words both domains share, like "fills"), its domain key and topic name, and its measurement names, units and raw values. A case can add words of its own in `hosted_must_not_contain`.
+
+The offline leak check has one limit. The local model's prose is scripted, so it is clean from the start. Offline runs therefore prove that the pipeline's own text is clean: prompts, injected laws and history. They don't prove that a real local model will write clean prose. The live variant covers that, and the encoder's leak guard is the defense at run time.
 
 ## Running
 
@@ -45,10 +47,13 @@ Copy a case file and change it. The fields:
 - `hosted_script`: the hosted model's replies.
 - `expect`:
   - `ok`: whether the report should pass.
-  - `flags_include`: checks that must raise a flag of any severity.
+  - `flags_include`: checks that must raise a flag. Write `check` for any severity, or `check:severity` to pin it, as in `unmapped:info`.
+  - `clean` (optional): `true` means no warning or error from any check.
   - `flags_exclude`: checks that must raise no warning or error.
   - `source_relations_include`: relations that must come back in the original domain.
   - `proposals` (optional): the number of new terms.
-  - `hosted_must_not_contain`: words that must never be sent.
+  - `hosted_must_not_contain`: extra words that must never be sent, on top of the derived list.
+
+Every scripted local reply must be used. A leftover reply means the pipeline skipped or reordered a call.
 
 When a case fails, fix the code, not the expectation. The only exception is an expectation that contradicts the design spec.

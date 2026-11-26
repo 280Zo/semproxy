@@ -10,6 +10,11 @@ class ScriptedLocal:
         self._responses = list(responses)
         self.calls: list[list[Message]] = []
 
+    @property
+    def remaining(self) -> int:
+        """Scripted responses not used yet; tests assert 0 to catch a skipped or reordered call."""
+        return len(self._responses)
+
     def _next(self, messages: list[Message]) -> BaseModel | str:
         self.calls.append(list(messages))
         if not self._responses:

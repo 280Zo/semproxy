@@ -30,7 +30,7 @@
     "ok": true,
     "proposals": 1,
     "source_relations_include": [{"subject": "throttle", "predicate": "limits", "object": "event stream", "kind": "causal"}],
-    "flags_include": ["unmapped"],
+    "flags_include": ["unmapped:info"],
     "flags_exclude": ["role_consistency", "mechanism"],
     "hosted_must_not_contain": ["throttle", "event stream", "storage array"]
   }

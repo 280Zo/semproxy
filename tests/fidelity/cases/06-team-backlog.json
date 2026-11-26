@@ -25,6 +25,7 @@
   "hosted_script": ["The reservoir spills over the spillway level. Increase the outlet so it drains as fast as it fills."],
   "expect": {
     "ok": true,
+    "clean": true,
     "source_relations_include": [{"subject": "operator", "predicate": "increase", "object": "team throughput", "kind": "action", "action": "increase"}],
     "flags_include": [],
     "flags_exclude": ["mechanism", "role_consistency", "round_trip", "unmapped", "quantitative"],
