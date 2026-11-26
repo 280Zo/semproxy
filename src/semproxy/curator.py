@@ -15,7 +15,18 @@ from semproxy.validation import MapIssue, validate_map
 
 MAX_REPLY_CHARS = 500_000
 MAX_ERROR_CHARS = 2_000
-_FENCE = re.compile(r"```(?:json)?\s*\n(.*?)\n\s*```", re.DOTALL)
+_FENCE_OPEN = re.compile(r"```(?:json)?[ \t]*\n")
+
+
+def _fenced_block(text: str) -> str | None:
+    """Body of the first ``` or ```json block, found in linear time."""
+    opening = _FENCE_OPEN.search(text)
+    if opening is None:
+        return None
+    close = text.find("```", opening.end())
+    if close < 0:
+        return None
+    return text[opening.end():close].strip()
 
 
 class _DraftPayload(BaseModel):
@@ -35,9 +46,9 @@ class CuratorDraft(_DraftPayload):
 def _first_json_object(text: str) -> str:
     if len(text) > MAX_REPLY_CHARS:
         raise ValueError(f"reply is longer than {MAX_REPLY_CHARS} characters")
-    fenced = _FENCE.search(text)
-    if fenced:
-        return fenced.group(1)
+    fenced = _fenced_block(text)
+    if fenced is not None:
+        return fenced
     start = text.find("{")
     if start < 0:
         raise ValueError("reply contains no JSON object")

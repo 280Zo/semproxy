@@ -96,6 +96,24 @@ def test_hostile_replies_become_hosted_model_error(vocab, libs):
         assert len(hosted.calls) == 2
 
 
+def test_blank_line_reply_after_a_fence_is_fast(vocab, libs):
+    import time
+
+    reply = "```json\n" + "\n" * 400_000
+    hosted = ScriptedHosted([reply, reply])
+    started = time.monotonic()
+    with pytest.raises(HostedModelError):
+        Curator(hosted, vocab, libs).bootstrap("x")
+    assert time.monotonic() - started < 2
+
+
+def test_fenced_block_with_trailing_spaces_and_plain_fence(vocab, libs, sample_map):
+    body = json.dumps(_payload([sample_map]))
+    for reply in [f"Here:\n```json   \n{body}\n   ```\nthanks", f"```\n{body}\n```"]:
+        d = Curator(ScriptedHosted([reply]), vocab, libs).bootstrap("x")
+        assert d.maps[0].target_domain == "hydraulics"
+
+
 def test_prompt_includes_library_schema(vocab, libs, sample_map):
     hosted = ScriptedHosted([json.dumps(_payload([sample_map]))])
     Curator(hosted, vocab, libs).bootstrap("x")
