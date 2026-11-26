@@ -1,21 +1,28 @@
 import logging
+import math
+import re
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from semproxy.frame import Frame
 from semproxy.laws import TargetLibrary
 from semproxy.llm.base import LocalModel, Message
+from semproxy.relations import _foreign_terms
 from semproxy.schema import Constraint, Element
 
 log = logging.getLogger(__name__)
+
+# A ratio this large would nearly reveal the raw numerator, and no failure analysis needs it.
+MAX_RATIO = 1000.0
+_RATIO_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 
 class Measurement(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    value: float
+    value: float = Field(allow_inf_nan=False)
     unit: str
 
 
@@ -45,7 +52,14 @@ def extract_telemetry(text: str, model: LocalModel) -> Telemetry:
 def _live_elements(frame: Frame) -> list[Element]:
     from_map = [e for e in frame.map.elements if e.status in ("confirmed", "provisional")]
     provisional = [e for e in frame.provisional if isinstance(e, Element) and e.status in ("confirmed", "provisional")]
-    return [*from_map, *provisional]
+    unique: dict[str, Element] = {}
+    for element in [*from_map, *provisional]:
+        unique.setdefault(element.id, element)
+    return list(unique.values())
+
+
+def _safe_ratio_name(name: str, frame: Frame) -> bool:
+    return bool(_RATIO_NAME.fullmatch(name)) and not _foreign_terms(name, frame, "source", "target")
 
 
 class ConstraintInjector:
@@ -69,12 +83,19 @@ class ConstraintInjector:
                 if den.value == 0:
                     log.warning("skipping %s.%s: denominator %s is zero", element.id, binding.ratio, binding.denominator)
                     continue
+                if not _safe_ratio_name(binding.ratio, frame):
+                    log.warning("skipping %s: ratio name is not a plain target-side name", element.id)
+                    continue
+                value = num.value / den.value
+                if not math.isfinite(value) or value < 0 or value > MAX_RATIO:
+                    log.warning("skipping %s.%s: ratio is outside 0..%g", element.id, binding.ratio, MAX_RATIO)
+                    continue
                 constraints.append(
                     Constraint(
                         id=f"{element.id}.{binding.ratio}",
                         ratio=binding.ratio,
                         of=element.id,
-                        value=num.value / den.value,
+                        value=value,
                         source_basis=f"telemetry:{binding.numerator}/{binding.denominator}",
                     )
                 )

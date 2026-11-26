@@ -65,6 +65,41 @@ def test_provisional_elements_can_carry_quantities(sample_frame):
     assert [(c.of, c.value) for c in cs] == [("prov-1", 0.75)]
 
 
+@pytest.mark.parametrize("raw", ['{"name": "a", "value": NaN, "unit": "s"}', '{"name": "a", "value": Infinity, "unit": "s"}'])
+def test_non_finite_measurements_are_rejected_at_load(raw):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Telemetry.model_validate_json('{"measurements": [' + raw + "]}")
+
+
+@pytest.mark.parametrize("used,total", [(1e308, 1e-10), (5e6, 1.0), (-1.0, 2.0)])
+def test_out_of_range_ratios_are_skipped(sample_frame, libs, used, total):
+    cs = ConstraintInjector().inject(_t(used, total), sample_frame)
+    assert cs == []
+    assert "Current conditions" not in render_laws(cs, sample_frame, libs["hydraulics"])
+
+
+def test_ratio_named_after_a_source_term_is_never_rendered(sample_frame, libs):
+    from semproxy.schema import QuantityBinding
+
+    m = sample_frame.map.model_copy(deep=True)
+    m.elements[0].quantities = [QuantityBinding(ratio="storage_array_fill", numerator="disk_used", denominator="disk_total"),
+                                QuantityBinding(ratio="Fill Level!", numerator="disk_used", denominator="disk_total")]
+    from semproxy.frame import Frame
+
+    frame = Frame(m)
+    cs = ConstraintInjector().inject(_t(1.0, 2.0), frame)
+    assert cs == []
+    assert "storage" not in render_laws(cs, frame, libs["hydraulics"])
+
+
+def test_duplicate_element_ids_give_one_constraint(sample_frame):
+    twin = sample_frame.map.elements[0].model_copy()
+    cs = ConstraintInjector().inject(_t(1.0, 2.0), sample_frame.with_provisional(twin))
+    assert [c.id for c in cs] == ["e1.fill"]
+
+
 def test_constraint_env_keys():
     cs = [Constraint(id="e1.fill", ratio="fill", of="e1", value=0.5, source_basis="t")]
     assert constraint_env(cs) == {"e1.fill": 0.5}
