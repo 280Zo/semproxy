@@ -79,6 +79,17 @@ In a few sentences, say whether the two sides play the same dynamic role, where 
             Message(role="user", content=request)]
 
 
+def build_reasoning_messages(encoded, library: TargetLibrary, history: list[Message]) -> list[Message]:
+    """Messages for the hosted reasoning session. Only target-domain text ever goes in here."""
+    if history:
+        return [*history, Message(role="user", content=encoded.target_text)]
+    system = f"""You are solving a self-contained {library.domain} problem.
+Reason only from the laws stated in the problem and standard {library.domain} knowledge.
+Name every mechanism your reasoning relies on.
+Give each recommended action explicitly, as one of: raise a limit, lower a limit, increase, decrease, add, or remove something."""
+    return [Message(role="system", content=system), Message(role="user", content=encoded.target_text)]
+
+
 def draft_map_schema() -> dict:
     return IsomorphismMap.model_json_schema()
 
