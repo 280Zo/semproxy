@@ -37,6 +37,19 @@ def _number_pattern(form: str) -> re.Pattern:
     return re.compile(rf"(?<!\d)(?<!\d\.){re.escape(form)}(?!\d)(?![.,]\d)")
 
 
+_NUMBER_IN_TEXT = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*(?![\w])")
+
+
+def numbers_in(text: str) -> set[str]:
+    """Every number in free text, with thousands separators removed, so the leak check can guard them."""
+    found = set()
+    for match in _NUMBER_IN_TEXT.findall(text):
+        plain = match.replace(",", "")
+        if _NUMBER.match(plain):
+            found.add(plain)
+    return found
+
+
 def secrets_for(frame: Frame, constraints: list[Constraint] = ()) -> set[str]:
     """Secrets the encoder always protects: the domain key, the source domain and measurement names."""
     found = {frame.map.domain_key, frame.map.source_domain}
@@ -46,9 +59,15 @@ def secrets_for(frame: Frame, constraints: list[Constraint] = ()) -> set[str]:
     return found
 
 
+def _confirmed_targets(frame: Frame) -> set[str]:
+    """Target vocabulary that can excuse a source word: confirmed map entries only, never provisional ones."""
+    entries = [e for e in [*frame.map.elements, *frame.map.processes, *frame.map.states] if e.status == "confirmed"]
+    return {normalize_term(t) for e in entries for t in [e.target, *getattr(e, "target_aliases", [])]}
+
+
 def find_leaks(text: str, frame: Frame, extra: set[str] = frozenset()) -> list[str]:
     """Source-side words, and any extra secrets, that appear in text as whole words or numbers."""
-    allowed = frame.terms("target")
+    allowed = _confirmed_targets(frame)
     padded = f" {normalize_term(text)} "
     leaks: set[str] = set()
     words = set(frame.terms("source"))
@@ -120,7 +139,8 @@ class Encoder:
                 frame = frame.with_provisional(proposal.entry)
                 proposals.append(proposal)
 
-        secrets = set(extra_secret_terms) | secrets_for(frame, constraints)
+        # Numbers typed into the message are secrets too, not only those from a telemetry file.
+        secrets = set(extra_secret_terms) | secrets_for(frame, constraints) | numbers_in(user_text)
         mapped = map_relations(extraction.relations, frame, to="target")
         unmapped = _unmapped_terms(extraction.terms, mapped.unmapped_terms, frame, "source")
 
@@ -128,6 +148,9 @@ class Encoder:
         relations = []
         for relation in mapped.mapped:
             hits = find_leaks(f"{relation.subject} {relation.predicate} {relation.object}", frame, secrets)
+            if relation.kind in ("causal", "state") and any(ch.isdigit() for ch in relation.predicate):
+                # Free-text predicates carry no numbers: quantities reach the target world only as ratios.
+                hits = hits or [relation.predicate]
             if hits:
                 unmapped.extend(h for h in hits if h not in unmapped)
             else:

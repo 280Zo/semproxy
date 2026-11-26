@@ -171,6 +171,34 @@ def test_unknown_decision_rejected_before_lookup(tmp_path, sample_map):
         ProposalQueue(tmp_path).resolve("missing", "maybe", MapStore(tmp_path))
 
 
+def test_confirmation_that_breaks_the_map_is_refused_and_stays_pending(tmp_path, sample_map, vocab):
+    s = MapStore(tmp_path)
+    s.save_map(sample_map)
+    q = ProposalQueue(tmp_path)
+    base = sample_map.elements[1]
+    first = base.model_copy(update={"id": "prov-aaa", "source": "throttle", "target": "valve", "role": "resistance"})
+    second = base.model_copy(update={"id": "prov-bbb", "source": "throttle", "target": "weir", "role": "resistance"})
+    q.add(_proposal(first, "p1"))
+    q.add(_proposal(second, "p2"))
+    q.resolve("p1", "confirm", s, vocab=vocab)
+    with pytest.raises(ValueError, match="non_injective_source"):
+        q.resolve("p2", "confirm", s, vocab=vocab)
+    assert [p.id for p in q.pending("data-capture")] == ["p2"]
+    assert s.latest("data-capture", "hydraulics").version == 2
+
+
+def test_unrelated_proposals_never_deprecate_each_other(tmp_path, sample_map, vocab):
+    s = MapStore(tmp_path)
+    s.save_map(sample_map)
+    q = ProposalQueue(tmp_path)
+    base = sample_map.elements[1]
+    q.add(_proposal(base.model_copy(update={"id": "prov-aaa", "source": "throttle", "target": "valve", "role": "resistance"}), "p1"))
+    q.add(_proposal(base.model_copy(update={"id": "prov-bbb", "source": "cache", "target": "weir", "role": "resistance"}), "p2"))
+    q.resolve("p1", "confirm", s, vocab=vocab)
+    m = q.resolve("p2", "confirm", s, vocab=vocab)
+    assert {e.id: e.status for e in m.elements if e.id.startswith("prov-")} == {"prov-aaa": "confirmed", "prov-bbb": "confirmed"}
+
+
 def test_duplicate_proposal_id_rejected(tmp_path, sample_map):
     q = ProposalQueue(tmp_path)
     q.add(_proposal(sample_map.elements[0]))

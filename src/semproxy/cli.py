@@ -141,7 +141,11 @@ def _review(args, store: MapStore, queue: ProposalQueue, sessions: SessionStore,
             print(f"  Curator: {curator.comment(proposal, Frame(m))}")
         choice = _ask("[c]onfirm / [r]eject / [s]kip? ", {"c", "r", "s"})
         if choice == "c":
-            saved = queue.resolve(proposal.id, "confirm", store)
+            try:
+                saved = queue.resolve(proposal.id, "confirm", store, vocab=vocab)
+            except ValueError as exc:
+                print(f"  Not confirmed: {exc}. It stays pending; reject it or confirm a corrected version.")
+                continue
             print(f"  Confirmed; {proposal.target_domain} is now version {saved.version}.")
         elif choice == "r":
             queue.resolve(proposal.id, "reject", store)
@@ -193,7 +197,7 @@ def _chat(args, proxy: SemanticProxy, telemetry: Telemetry) -> int:
         except (LocalModelError, HostedModelError) as exc:
             # Exception text can quote model output, so only its type is shown.
             print(f"Model error ({type(exc).__name__}); nothing was saved for this turn.")
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, LookupError) as exc:
             print(f"Error ({type(exc).__name__}); nothing was saved for this turn.")
 
 

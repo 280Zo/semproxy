@@ -14,8 +14,8 @@ A turn goes through these steps:
 
 1. A local model pulls the relations out of your message ("event stream fills storage array").
 2. Code maps them through the session's map ("feed pipe fills tank"). The local model writes them up as prose in the target domain.
-3. Measurements become dimensionless ratios ("the tank has a fill ratio of 0.92"). Raw numbers never leave your machine.
-4. Everything bound for the hosted model is scanned for original-topic words, your topic's name and raw values. A leak stops the turn.
+3. Measurements become dimensionless ratios ("the tank has a fill ratio of 0.92"). Raw numbers stay on your machine, whether they come from a `--constraints` file or appear in your message. Free-text relations that contain a number are dropped before the prose is written.
+4. Everything bound for the hosted model is scanned for original-topic words, your topic's name and raw values of 10 or more. Single-digit values are too common in ordinary text to treat as secrets. A leak stops the turn.
 5. The hosted model answers. The local model pulls out its relations, code maps them back, and the local model writes the answer in your terms.
 6. The verifier checks the answer:
    - words with no counterpart;

@@ -6,13 +6,13 @@ from pydantic import BaseModel, ConfigDict
 
 from semproxy.constraints import ConstraintInjector, Telemetry
 from semproxy.decoder import Decoder, DecodedTurn
-from semproxy.encoder import EncodedTurn, Encoder, LeakError, find_leaks, secrets_for
+from semproxy.encoder import EncodedTurn, Encoder, LeakError, find_leaks, numbers_in, secrets_for
 from semproxy.frame import Frame
 from semproxy.laws import TargetLibrary
 from semproxy.llm.base import HostedModel, HostedModelError, LocalModel, LocalModelError, Message
 from semproxy.prompts import build_reasoning_messages, restatement_messages
 from semproxy.roles import RoleVocabulary
-from semproxy.schema import Constraint
+from semproxy.schema import Constraint, Element, Process
 from semproxy.screen import HarmScreen, RefusedError, ReleaseGateError
 from semproxy.selector import FrameSelector, NoAdequateAnalogyError
 from semproxy.session import SessionState, SessionStore, SwitchPolicy, TurnRecord, apply_switch
@@ -123,6 +123,13 @@ class SemanticProxy:
         latest = {p.id: p.status for p in self.queue.all(state.domain_key)}
         state.provisional = [p.model_copy(update={"status": latest.get(p.id, p.status)}) for p in state.provisional]
 
+    def _queued_source_terms(self, domain_key: str) -> set[str]:
+        """Source words from every queued proposal (any target, any status) are protected too."""
+        found: set[str] = set()
+        for p in self.queue.all(domain_key):
+            found |= {p.entry.source, *getattr(p.entry, "source_aliases", [])}
+        return found
+
     def _library(self, frame: Frame) -> TargetLibrary:
         return self.libraries[frame.map.target_domain]
 
@@ -153,8 +160,8 @@ class SemanticProxy:
         frame = self.sessions.frame_for(state, self.store)
         telemetry = telemetry or Telemetry()
         constraints = ConstraintInjector().inject(telemetry, frame)
-        state.secret_terms = sorted(set(state.secret_terms) | _measurement_secrets(telemetry))
-        secrets = set(state.secret_terms) | secrets_for(frame, constraints)
+        state.secret_terms = sorted(set(state.secret_terms) | _measurement_secrets(telemetry) | numbers_in(user_text))
+        secrets = set(state.secret_terms) | secrets_for(frame, constraints) | self._queued_source_terms(state.domain_key)
 
         encoded, decoded, frame, history, answer = self._round_trip(
             user_text, frame, constraints, secrets, session_id, state.hosted_history, self._hosted_for(session_id)
@@ -214,7 +221,10 @@ class SemanticProxy:
             return skipped("no second analogy is available")
         except LocalModelError:
             return skipped("the local model could not select a second analogy")
-        alt_constraints = ConstraintInjector().inject(telemetry, alt)
+        try:
+            alt_constraints = ConstraintInjector().inject(telemetry, alt)
+        except ValueError:
+            return skipped("the second analogy cannot use these measurements")
         try:
             alt_encoded, alt_decoded, _, _, _ = self._round_trip(
                 user_text, alt, alt_constraints, secrets | secrets_for(alt, alt_constraints), state.session_id, [],
@@ -245,7 +255,8 @@ class SemanticProxy:
         else:
             new_frame = self.selector.select(restated, state.domain_key, exclude={current})
         pending = tuple(p.entry for p in state.provisional
-                        if p.target_domain == new_frame.map.target_domain and p.status != "rejected")
+                        if p.target_domain == new_frame.map.target_domain and p.status != "rejected"
+                        and isinstance(p.entry, (Element, Process)))
         new_frame = Frame(new_frame.map, pending)
 
         secrets = set(state.secret_terms) | secrets_for(new_frame)

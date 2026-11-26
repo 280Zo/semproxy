@@ -8,7 +8,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from semproxy.laws import TargetLibrary
+from semproxy.roles import RoleVocabulary
 from semproxy.schema import IsomorphismMap, MapEntry
+from semproxy.validation import validate_map
 
 _KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _VERSION_FILE = re.compile(r"^v([1-9]\d*)\.json$")
@@ -174,7 +176,9 @@ class ProposalQueue:
         decision: Literal["confirm", "reject"],
         store: MapStore,
         edited: MapEntry | None = None,
+        vocab: RoleVocabulary | None = None,
     ) -> IsomorphismMap | None:
+        """Confirm or reject a proposal. With `vocab`, a confirmation that would make the map invalid is refused."""
         if decision not in ("confirm", "reject"):
             raise ValueError(f"unknown decision: {decision!r}")
         domain_key, proposals, index = self._find(proposal_id)
@@ -206,6 +210,12 @@ class ProposalQueue:
                     old.status = "deprecated"
             entry.id = f"{base}@v{new_version}"
         lists[entry.kind].append(entry)
+
+        if vocab is not None:
+            issues = validate_map(updated, vocab, store.libraries().get(updated.target_domain))
+            if issues:
+                codes = ", ".join(sorted({i.code for i in issues}))
+                raise ValueError(f"confirming {proposal_id!r} would make the map invalid ({codes})")
 
         saved = store.save_map(updated)
         proposals[index] = proposal.model_copy(update={"status": "confirmed"})

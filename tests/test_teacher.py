@@ -68,6 +68,23 @@ def test_propose_guards_empty_term_missing_library_and_target_side_collision(sam
     assert Teacher(ScriptedLocal([clash]), vocab, libs).propose("weir", "target", "", sample_frame, None) is None
 
 
+def test_proposals_that_cross_sides_are_rejected(sample_frame, vocab, libs):
+    echo = TermProposal(role="resistance", target_term="Throttle", source_term="throttle", rationale="")
+    reuse_source = TermProposal(role="resistance", target_term="writer", source_term="throttle", rationale="")
+    reuse_target = TermProposal(role="resistance", target_term="ignored", source_term="tank", rationale="")
+    t = Teacher(ScriptedLocal([echo, reuse_source, reuse_target]), vocab, libs)
+    assert t.propose("throttle", "source", "", sample_frame, None) is None
+    assert t.propose("throttle", "source", "", sample_frame, None) is None
+    assert t.propose("weir", "target", "", sample_frame, None) is None
+
+
+def test_proposal_ids_are_unique_across_teachers(sample_frame, vocab, libs):
+    p = TermProposal(role="resistance", target_term="valve", source_term="throttle", rationale="")
+    a = Teacher(ScriptedLocal([p]), vocab, libs).propose("throttle", "source", "", sample_frame, None)
+    b = Teacher(ScriptedLocal([p]), vocab, libs).propose("throttle", "source", "", sample_frame, None)
+    assert a.entry.id != b.entry.id and a.entry.id.startswith("prov-")
+
+
 def test_classify_drops_unknown_roles_and_terms(vocab, libs):
     reply = json.dumps({"roles": [{"term": "Queue", "role": "stock"}, {"term": "x", "role": "pressure"},
                                   {"term": "other", "role": "flow"}]})

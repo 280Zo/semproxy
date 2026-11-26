@@ -1,4 +1,3 @@
-import itertools
 import logging
 import uuid
 from datetime import datetime
@@ -49,7 +48,6 @@ class Teacher:
         self.model = model
         self.vocab = vocab
         self.libraries = libraries
-        self._counter = itertools.count(1)
 
     def propose(self, term: str, side: Side, context: str, frame: Frame, session_id: str | None) -> Proposal | None:
         library = self.libraries.get(frame.map.target_domain)
@@ -80,13 +78,17 @@ Reply as JSON with role, source_term, target_term and a one-sentence rationale."
             return None
         source = term if side == "source" else reply.source_term
         target = term if side == "target" else reply.target_term
-        if not normalize_term(source) or not normalize_term(target):
+        s, t = normalize_term(source), normalize_term(target)
+        if not s or not t:
             return None
         if frame.lookup(source, "source") is not None or frame.lookup(target, "target") is not None:
             return None
+        # A target that echoes a source word would whitelist that word for the hosted model.
+        if s == t or t in frame.terms("source") or s in frame.terms("target"):
+            return None
 
-        taken = {e.id for e in [*frame.map.elements, *frame.map.processes, *frame.map.states, *frame.provisional]}
-        entry_id = next(f"prov-{n}" for n in self._counter if f"prov-{n}" not in taken)
+        # A random suffix keeps ids unique across processes, so confirming one never deprecates another.
+        entry_id = f"prov-{uuid.uuid4().hex[:12]}"
         entry = Element(
             id=entry_id,
             source=source,

@@ -206,6 +206,30 @@ def test_dual_disagreement_is_flagged_through_the_proxy(proxy_env_factory, sampl
     assert r.report.result("dual_analogy").flags[0].severity == "warn"
 
 
+def test_unit_mismatch_on_the_second_analogy_keeps_the_primary_answer(proxy_env_factory, sample_map):
+    from semproxy.schema import QuantityBinding
+
+    hydraulics_v2 = sample_map.model_copy(deep=True)
+    hydraulics_v2.elements[0].quantities = [QuantityBinding(ratio="fill", numerator="disk_used", denominator="raw_total")]
+    tel = Telemetry(measurements=[Measurement(name="disk_used", value=46, unit="TB"),
+                                  Measurement(name="disk_total", value=50, unit="TB"),
+                                  Measurement(name="raw_total", value=9000, unit="GB")])
+    p, _, _ = proxy_env_factory([START, *TURN_E, START], [["Raise the breakdown voltage."]],
+                                extra_maps=[electrical_variant(sample_map), hydraulics_v2])
+    st = p.start("data-capture", "x")
+    r = p.turn(st.session_id, "q", telemetry=tel, dual=True)
+    assert r.source_answer == PROSE
+    assert r.report.result("dual_analogy").status == "skipped"
+    assert len(p.sessions.load(st.session_id).turns) == 1
+
+
+def test_numbers_typed_in_a_message_are_remembered_for_later_switches(proxy_env_factory):
+    p, _, _ = proxy_env_factory([START, *TURN], [[ANSWER]])
+    st = p.start("data-capture", "x")
+    p.turn(st.session_id, "The storage array reached 46000 GB.")
+    assert "46000" in p.sessions.load(st.session_id).secret_terms
+
+
 def test_failed_dual_round_trip_keeps_the_primary_answer(proxy_env_factory, sample_map):
     from semproxy.llm import HostedModelError
 

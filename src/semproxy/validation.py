@@ -32,6 +32,7 @@ class MapIssue(BaseModel):
         "role_unsupported",
         "empty_term",
         "invalid_name",
+        "cross_side_collision",
     ]
     entry_id: str | None
     message: str
@@ -82,6 +83,19 @@ def validate_map(m: IsomorphismMap, vocab: RoleVocabulary, library: TargetLibrar
                     )
                 else:
                     owners[term] = entry.id
+
+    # A word may be both a source and a target term only within one entry (a shared verb like "fills").
+    # Across entries it would let a source word pass the leak check as target vocabulary.
+    source_owner: dict[str, str] = {}
+    for entry in confirmed:
+        for term in [entry.source, *getattr(entry, "source_aliases", [])]:
+            source_owner.setdefault(normalize_term(term), entry.id)
+    for entry in confirmed:
+        for term in [entry.target, *getattr(entry, "target_aliases", [])]:
+            owner = source_owner.get(normalize_term(term))
+            if owner is not None and owner != entry.id:
+                issues.append(MapIssue(code="cross_side_collision", entry_id=entry.id,
+                                       message=f"target term {term!r} is a source term of {owner!r}"))
 
     element_ids = {e.id for e in m.elements}
     state_ids = {s.id for s in m.states}

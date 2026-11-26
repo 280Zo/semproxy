@@ -96,6 +96,13 @@ def test_empty_term_is_flagged(sample_map, vocab):
     assert ("empty_term", "e1") in _issues(m, vocab)
 
 
+def test_cross_side_collision_between_entries(sample_map, vocab):
+    m = sample_map.model_copy(deep=True)
+    m.elements[2].target = "event stream"
+    assert ("cross_side_collision", "e3") in _issues(m, vocab)
+    assert all(code != "cross_side_collision" for code, _ in _issues(sample_map, vocab))
+
+
 def test_architecture_map_elastic_boundary_is_one():
     from semproxy.expr import evaluate
 

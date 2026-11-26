@@ -79,6 +79,37 @@ def test_nothing_mapped_means_no_writer_call(sample_frame, libs, vocab):
     assert len(m.calls) == 1 and turn.target_text.startswith("Laws of this system")
 
 
+def test_numbers_typed_in_the_message_are_secrets(sample_frame, libs, vocab):
+    ext = Extraction(relations=[FILLS], terms=[], numeric_claims=[], mechanisms=[])
+    echo = "The tank holds 46,000 units."
+    m = ScriptedLocal([ext, echo, echo, echo])
+    with pytest.raises(LeakError) as ei:
+        Encoder(m, Teacher(ScriptedLocal([]), vocab, libs)).encode(
+            "The storage array holds 46000 GB.", sample_frame, [], libs["hydraulics"], set(), "s1")
+    assert ei.value.leaked == ["46000"]
+
+
+def test_free_text_predicate_with_a_number_never_reaches_the_writer(sample_frame, libs, vocab):
+    at = Relation(subject="storage array", predicate="is at 46000 GB of", object="capacity limit", kind="state")
+    ext = Extraction(relations=[FILLS, at], terms=[], numeric_claims=[], mechanisms=[])
+    m = ScriptedLocal([ext, "The feed pipe fills the tank."])
+    turn, _ = Encoder(m, Teacher(ScriptedLocal([]), vocab, libs)).encode(
+        "The storage array is at 46000 GB of its capacity limit.", sample_frame, [], libs["hydraulics"], set(), "s1")
+    assert "46000" not in m.calls[1][-1].content and len(turn.target_relations) == 1
+
+
+def test_numbers_in_finds_plain_and_grouped_numbers():
+    from semproxy.encoder import numbers_in
+
+    assert numbers_in("at 46000 GB, then 46,000 and 1,234.5 or v2") == {"46000", "1234.5"}
+
+
+def test_provisional_target_cannot_excuse_a_source_word(sample_frame):
+    echo = sample_frame.map.elements[1].model_copy(update={"id": "prov-x", "source": "gizmo", "target": "writer",
+                                                           "status": "provisional"})
+    assert find_leaks("the writer drains it", sample_frame.with_provisional(echo)) == ["writer"]
+
+
 def test_encode_retries_then_raises_on_leak(sample_frame, libs, vocab):
     ext = Extraction(relations=[FILLS], terms=["event stream", "storage array"], numeric_claims=[], mechanisms=[])
     m = ScriptedLocal([ext, "storage array is full", "the storage array!", "still storage array"])
