@@ -36,7 +36,13 @@ You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
 uv sync
 ```
 
-For real use, run llama-server with a local model on port 8080. semproxy talks to its OpenAI-compatible chat endpoint and asks for JSON-schema output. The design doc's hardware section lists models that fit in 16 GB of VRAM.
+For real use, start llama-server with a local model. semproxy expects it on port 8080. Since llama.cpp v0.7.0 the server's default port is 9931, so pass the port explicitly:
+
+```fish
+llama-server -hf <user>/<model-repo>:<quant> --port 8080
+```
+
+`-hf` downloads a GGUF model from Hugging Face. semproxy talks to the server's OpenAI-compatible `/v1/chat/completions` endpoint and asks for JSON-schema output. The design doc's hardware section lists models that fit in 16 GB of VRAM. If you run the server on another port, pass `--local-url http://127.0.0.1:<port>` to semproxy.
 
 ## Using it
 
@@ -70,7 +76,7 @@ uv run semproxy review --domain my-topic --hosted mock:replies.json
 
 ## Hosted provider: not connected yet
 
-`--hosted` accepts only `mock:FILE`, a JSON list of scripted replies. No real provider is connected yet, and that is deliberate. Hiding the topic from the hosted model also hides it from the provider's own safety checks, so semproxy needs its own harm screen before it talks to a real provider. The screen is the last task in the implementation plan. Once it exists, the proxy refuses to start with a real hosted model unless the screen is in place. Until then, only the scripted mock can be used.
+`--hosted` accepts only `mock:FILE`, a JSON list of scripted replies. No real provider is connected yet, and that is deliberate. Hiding the topic from the hosted model also hides it from the provider's own safety checks, so semproxy needs its own harm screen before it talks to a real provider. The screen is Task 17, the last task in the [implementation plan](docs/superpowers/plans/2026-11-23-semantic-proxy-layer.md). Once it exists, the proxy refuses to start with a real hosted model unless the screen is in place. Until then, only the scripted mock can be used.
 
 ## Limits
 
