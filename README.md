@@ -76,7 +76,11 @@ uv run semproxy review --domain my-topic --hosted mock:replies.json
 
 ## Hosted provider: not connected yet
 
-`--hosted` accepts only `mock:FILE`, a JSON list of scripted replies. No real provider is connected yet, and that is deliberate. Hiding the topic from the hosted model also hides it from the provider's own safety checks, so semproxy needs its own harm screen before it talks to a real provider. The screen is Task 17, the last task in the [implementation plan](docs/superpowers/plans/2026-11-23-semantic-proxy-layer.md). Once it exists, the proxy refuses to start with a real hosted model unless the screen is in place. Until then, only the scripted mock can be used.
+`--hosted` accepts only `mock:FILE`, a JSON list of scripted replies. No real provider adapter is written yet.
+
+Hiding the topic from the hosted model also hides it from the provider's own safety checks, so semproxy screens every request itself before abstracting it. This harm screen was Task 17 in the [implementation plan](docs/superpowers/plans/2026-11-23-semantic-proxy-layer.md). The local model checks each message against the categories in `config/screen_categories.json`. A refused request is never abstracted or sent anywhere, and the refusal is logged by category only, never with its text. If the screen itself fails, for example because the local model is down, the request is refused.
+
+As a release gate, the proxy refuses to start with a real hosted model unless a screen is in place. The command line always runs with one.
 
 ## Limits
 
@@ -96,7 +100,7 @@ Everything is stored under `.semproxy/` (`--data-dir` changes this):
 - **Proposals:** the queue of terms waiting for your review.
 - **Sessions:** each session is pinned to the map version it started on.
 
-Session files hold your original messages and raw measurement values, so treat them as sensitive.
+Session files hold your original messages and raw measurement values, so treat them as sensitive. `refusals.jsonl` records each refused request's time, session and category.
 
 ## Tests
 

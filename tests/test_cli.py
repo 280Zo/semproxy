@@ -7,6 +7,7 @@ import semproxy.cli as cli
 from semproxy.cli import main
 from semproxy.llm import ScriptedLocal
 from semproxy.relations import Extraction, Relation
+from semproxy.screen import ScreenVerdict
 from semproxy.store import MapStore, Proposal, ProposalQueue
 
 
@@ -86,8 +87,11 @@ def test_chat_runs_a_turn_and_prints_flags(tmp_path, monkeypatch, capsys, sample
     fills = Relation(subject="event stream", predicate="fills", object="storage array", kind="process")
     state = Relation(subject="tank", predicate="overflows", object="tank rim", kind="state")
     wrong = Relation(subject="operator", predicate="raise_limit", object="pipe rating", kind="action", action="raise_limit")
+    allow = ScreenVerdict(allowed=True)
     script = [
+        allow,
         Extraction(relations=[], terms=["event stream", "storage array"], numeric_claims=[], mechanisms=[]),
+        allow,
         Extraction(relations=[fills], terms=["event stream", "storage array"], numeric_claims=[], mechanisms=[]),
         "The feed pipe fills the tank.",
         Extraction(relations=[state, wrong], terms=[], numeric_claims=[], mechanisms=["overflow"]),
@@ -163,4 +167,16 @@ def test_chat_reports_a_model_error_and_keeps_going(tmp_path, monkeypatch, capsy
     _inputs(monkeypatch, "hello", ":quit")
     rc = main(["chat", "--domain", "data-capture", "--data-dir", str(tmp_path), "--hosted", _mock(tmp_path, [])])
     out = capsys.readouterr().out
-    assert rc == 0 and "Model error (LocalModelError)" in out and "down" not in out
+    # The screen fails closed when the local model is down, so the request is refused, not processed.
+    assert rc == 0 and "Request refused (category: screen_error)." in out and "down" not in out
+
+
+def test_chat_prints_a_refusal_and_keeps_going(tmp_path, monkeypatch, capsys, sample_map):
+    MapStore(tmp_path).save_map(sample_map)
+    refuse = ScreenVerdict(allowed=False, category="MALICIOUS_CODE")
+    monkeypatch.setattr(cli, "build_local", lambda url: ScriptedLocal([refuse, refuse]))
+    _inputs(monkeypatch, "PLACEHOLDER_DISALLOWED_REQUEST", "PLACEHOLDER_DISALLOWED_REQUEST", ":quit")
+    rc = main(["chat", "--domain", "data-capture", "--data-dir", str(tmp_path), "--hosted", _mock(tmp_path, [])])
+    out = capsys.readouterr().out
+    assert rc == 0 and out.count("Request refused (category: MALICIOUS_CODE).") == 2
+    assert "PLACEHOLDER" not in (tmp_path / "refusals.jsonl").read_text()

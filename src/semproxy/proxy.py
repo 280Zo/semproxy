@@ -13,6 +13,7 @@ from semproxy.llm.base import HostedModel, HostedModelError, LocalModel, LocalMo
 from semproxy.prompts import build_reasoning_messages, restatement_messages
 from semproxy.roles import RoleVocabulary
 from semproxy.schema import Constraint
+from semproxy.screen import HarmScreen, RefusedError, ReleaseGateError
 from semproxy.selector import FrameSelector, NoAdequateAnalogyError
 from semproxy.session import SessionState, SessionStore, SwitchPolicy, TurnRecord, apply_switch
 from semproxy.store import MapStore, Proposal, ProposalQueue
@@ -65,7 +66,15 @@ class SemanticProxy:
         local: LocalModel,
         hosted_factory: Callable[[], HostedModel],
         switch_policy: SwitchPolicy | None = None,
+        screen: HarmScreen | None = None,
     ):
+        # Release gate: a real hosted model hides the topic from the provider's own safety checks,
+        # so it is only allowed when the proxy screens requests itself.
+        probe = hosted_factory()
+        if screen is None and not getattr(probe, "is_test_double", False):
+            raise ReleaseGateError("a real hosted model needs a harm screen")
+        self._probe: HostedModel | None = probe
+        self.screen = screen
         self.store = store
         self.queue = queue
         self.sessions = sessions
@@ -82,15 +91,29 @@ class SemanticProxy:
 
     # -- sessions -----------------------------------------------------------------------------
 
+    def _screen(self, text: str, session_id: str | None) -> None:
+        if self.screen is not None:
+            verdict = self.screen.check(text, session_id)
+            if not verdict.allowed:
+                raise RefusedError(verdict.category or "unspecified")
+
     def start(self, domain_key: str, first_message: str) -> SessionState:
+        self._screen(first_message, None)
         frame = self.selector.select(first_message, domain_key)
         state = self.sessions.create(domain_key, frame)
         self.sessions.save(state)
         return state
 
+    def _new_hosted(self) -> HostedModel:
+        # The instance built for the release-gate probe serves the first session that needs one.
+        if self._probe is not None:
+            probe, self._probe = self._probe, None
+            return probe
+        return self.hosted_factory()
+
     def _hosted_for(self, session_id: str) -> HostedModel:
         if session_id not in self._hosted:
-            self._hosted[session_id] = self.hosted_factory()
+            self._hosted[session_id] = self._new_hosted()
         return self._hosted[session_id]
 
     def _refresh_provisional(self, state: SessionState) -> None:
@@ -122,6 +145,7 @@ class SemanticProxy:
 
     def turn(self, session_id: str, user_text: str, telemetry: Telemetry | None = None, dual: bool = False) -> TurnResult:
         state = self.sessions.load(session_id)
+        self._screen(user_text, session_id)
         self._refresh_provisional(state)
         frame = self.sessions.frame_for(state, self.store)
         telemetry = telemetry or Telemetry()
@@ -191,7 +215,7 @@ class SemanticProxy:
         try:
             alt_encoded, alt_decoded, _, _, _ = self._round_trip(
                 user_text, alt, alt_constraints, secrets | secrets_for(alt, alt_constraints), state.session_id, [],
-                self.hosted_factory(),
+                self._new_hosted(),
             )
         except LeakError:
             return skipped("the second analogy could not be written without leaking")
@@ -231,6 +255,6 @@ class SemanticProxy:
             self.queue.add(proposal)
         state = apply_switch(state, new_frame, encoded.target_text, system)
         state.provisional = [*state.provisional, *encoded.proposals]
-        self._hosted[session_id] = self.hosted_factory()
+        self._hosted[session_id] = self._new_hosted()
         self.sessions.save(state)
         return state

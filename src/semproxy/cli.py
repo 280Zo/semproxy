@@ -11,6 +11,7 @@ from semproxy.laws import load_libraries
 from semproxy.llm import HostedModelError, LlamaCppClient, LocalModelError
 from semproxy.proxy import SemanticProxy
 from semproxy.roles import load_role_vocabulary
+from semproxy.screen import HarmScreen, RefusedError, load_categories
 from semproxy.selector import NoAdequateAnalogyError
 from semproxy.session import SessionStore
 from semproxy.store import InvalidKeyError, MapStore, ProposalQueue, validate_domain_key
@@ -183,6 +184,8 @@ def _chat(args, proxy: SemanticProxy, telemetry: Telemetry) -> int:
                 session_id = proxy.start(args.domain, line).session_id
                 print(f"(session {session_id})")
             _print_report(proxy.turn(session_id, line, telemetry=telemetry, dual=args.dual))
+        except RefusedError as exc:
+            print(f"Request refused (category: {exc.category}).")
         except LeakError:
             print("Not sent: the problem could not be written without original-topic words.")
         except NoAdequateAnalogyError as exc:
@@ -244,7 +247,9 @@ def main(argv: list[str] | None = None) -> int:
         if state.domain_key != args.domain:
             print(f"Session {args.session} belongs to domain {state.domain_key!r}, not {args.domain!r}.")
             return 2
-    proxy = SemanticProxy(store, queue, sessions, libraries, vocab, build_local(args.local_url), factory)
+    local = build_local(args.local_url)
+    screen = HarmScreen(local, load_categories(args.config_dir / "screen_categories.json"), args.data_dir / "refusals.jsonl")
+    proxy = SemanticProxy(store, queue, sessions, libraries, vocab, local, factory, screen=screen)
     return _chat(args, proxy, telemetry)
 
 
