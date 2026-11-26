@@ -12,6 +12,7 @@ from semproxy.store import Proposal
 from semproxy.teacher import Teacher
 from semproxy.validation import normalize_term
 
+MIN_SECRET_NUMBER = 10
 _NUMBER = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$", re.IGNORECASE)
 
 
@@ -21,6 +22,30 @@ class LeakError(RuntimeError):
         self.leaked = leaked
 
 
+def _number_forms(item: str) -> set[str]:
+    """The spellings a number is likely to take in prose: 46000, 46000.0, 46000.00, 46,000, 46 000."""
+    value = float(item)
+    forms = {item, str(value), f"{value:g}", f"{value:.2f}", f"{value:.1f}"}
+    if value.is_integer():
+        whole = int(value)
+        forms |= {str(whole), f"{whole:,}", f"{whole:,}".replace(",", " ")}
+    return forms
+
+
+def _number_pattern(form: str) -> re.Pattern:
+    # Not part of a longer number: no digit, or digit-and-point, on either side ("46." at a sentence end still counts).
+    return re.compile(rf"(?<!\d)(?<!\d\.){re.escape(form)}(?!\d)(?![.,]\d)")
+
+
+def secrets_for(frame: Frame, constraints: list[Constraint] = ()) -> set[str]:
+    """Secrets the encoder always protects: the domain key, the source domain and measurement names."""
+    found = {frame.map.domain_key, frame.map.source_domain}
+    for c in constraints:
+        basis = c.source_basis.removeprefix("telemetry:")
+        found |= {part for part in basis.split("/") if part}
+    return found
+
+
 def find_leaks(text: str, frame: Frame, extra: set[str] = frozenset()) -> list[str]:
     """Source-side words, and any extra secrets, that appear in text as whole words or numbers."""
     allowed = frame.terms("target")
@@ -28,10 +53,14 @@ def find_leaks(text: str, frame: Frame, extra: set[str] = frozenset()) -> list[s
     leaks: set[str] = set()
     words = set(frame.terms("source"))
     for item in extra:
-        if _NUMBER.match(item.strip()):
+        item = item.strip()
+        if _NUMBER.match(item):
+            # Single-digit values reveal little and collide with ordinary law text ("reaches 1"), so they are not secrets.
+            if abs(float(item)) < MIN_SECRET_NUMBER:
+                continue
             # Numbers are matched on the raw text so "92" does not match inside "0.92".
-            if re.search(rf"(?<![\d.]){re.escape(item.strip())}(?![\d.])", text):
-                leaks.add(item.strip())
+            if any(_number_pattern(form).search(text) for form in _number_forms(item)):
+                leaks.add(item)
         elif normalize_term(item):
             words.add(normalize_term(item))
     for term in words:
@@ -91,9 +120,23 @@ class Encoder:
                 frame = frame.with_provisional(proposal.entry)
                 proposals.append(proposal)
 
+        secrets = set(extra_secret_terms) | secrets_for(frame, constraints)
         mapped = map_relations(extraction.relations, frame, to="target")
         unmapped = _unmapped_terms(extraction.terms, mapped.unmapped_terms, frame, "source")
+
+        # A relation carrying a secret (a raw number in a predicate, say) never reaches the writer.
+        relations = []
+        for relation in mapped.mapped:
+            hits = find_leaks(f"{relation.subject} {relation.predicate} {relation.object}", frame, secrets)
+            if hits:
+                unmapped.extend(h for h in hits if h not in unmapped)
+            else:
+                relations.append(relation)
+
         laws = render_laws(constraints, frame, library)
+        law_leaks = find_leaks(laws, frame, secrets)
+        if law_leaks:
+            raise LeakError(law_leaks)
         allowed_terms = ", ".join(sorted(frame.terms("target")))
 
         base = [
@@ -103,29 +146,31 @@ class Encoder:
 State exactly the relations listed, in plain sentences, and nothing else. Do not add causes, numbers or advice.
 Name things only with these terms: {allowed_terms}.""",
             ),
-            Message(role="user", content=f"Relations (subject | predicate | object):\n{_describe(mapped.mapped)}"),
+            Message(role="user", content=f"Relations (subject | predicate | object):\n{_describe(relations)}"),
         ]
         messages = list(base)
         retries = 0
+        forbidden: list[str] = []
         while True:
-            prose = self.model.complete_text(messages).strip()
-            target_text = f"{prose}\n\n{laws}"
-            leaked = find_leaks(target_text, frame, extra_secret_terms)
+            prose = self.model.complete_text(messages).strip() if relations else ""
+            target_text = f"{prose}\n\n{laws}" if prose else laws
+            leaked = find_leaks(target_text, frame, secrets)
             if not leaked:
                 break
             if retries >= self.max_leak_retries:
                 raise LeakError(leaked)
             retries += 1
+            forbidden.extend(word for word in leaked if word not in forbidden)
             messages = [
                 *base,
                 Message(role="assistant", content=prose),
-                Message(role="user", content="Rewrite it. These words are not allowed: " + ", ".join(leaked) + "."),
+                Message(role="user", content="Rewrite it. These words are not allowed: " + ", ".join(forbidden) + "."),
             ]
 
         turn = EncodedTurn(
             source_text=user_text,
             source_extraction=extraction,
-            target_relations=mapped.mapped,
+            target_relations=relations,
             target_text=target_text,
             constraints=constraints,
             proposals=proposals,

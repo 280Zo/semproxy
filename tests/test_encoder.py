@@ -22,6 +22,63 @@ def test_find_leaks_numbers_do_not_match_inside_ratios(sample_frame):
     assert find_leaks("about the data-capture rig", sample_frame, {"data-capture"}) == ["data capture"]
 
 
+@pytest.mark.parametrize("text", ["usage is 46.", "46, then more", "(46)", "46.0 used", "about 46,000 events", "46 000 events"])
+def test_find_leaks_catches_numbers_in_ordinary_prose(sample_frame, text):
+    secret = "46000" if "000" in text else "46"
+    assert find_leaks(text, sample_frame, {secret}) == [secret]
+
+
+@pytest.mark.parametrize("text", ["ratio 0.46", "460 units", "1.46 times", "v46.5x"])
+def test_find_leaks_ignores_numbers_that_only_contain_the_secret(sample_frame, text):
+    assert find_leaks(text, sample_frame, {"46"}) == []
+
+
+def test_single_digit_numbers_are_not_secrets(sample_frame):
+    assert find_leaks("A tank overflows when its fill ratio reaches 1.", sample_frame, {"1", "1.0"}) == []
+
+
+def test_encoder_always_protects_domain_key_source_domain_and_measurement_names(sample_frame, libs, vocab):
+    ext = Extraction(relations=[FILLS], terms=["event stream", "storage array"], numeric_claims=[], mechanisms=[])
+    c = [Constraint(id="e1.fill", ratio="fill", of="e1", value=0.5, source_basis="telemetry:disk_used/disk_total")]
+    for leaked in ["The data-capture tank fills.", "The data capture tank fills.", "The disk_used tank fills."]:
+        m = ScriptedLocal([ext, leaked, leaked, leaked])
+        with pytest.raises(LeakError):
+            Encoder(m, Teacher(ScriptedLocal([]), vocab, libs)).encode("x", sample_frame, c, libs["hydraulics"], set(), "s1")
+
+
+def test_relation_carrying_a_secret_never_reaches_the_writer(sample_frame, libs, vocab):
+    bad = Relation(subject="event stream", predicate="exceeds 4600", object="storage array", kind="causal")
+    ext = Extraction(relations=[FILLS, bad], terms=[], numeric_claims=[], mechanisms=[])
+    m = ScriptedLocal([ext, "The feed pipe fills the tank."])
+    turn, _ = Encoder(m, Teacher(ScriptedLocal([]), vocab, libs)).encode(
+        "x", sample_frame, [], libs["hydraulics"], {"4600"}, "s1")
+    assert "4600" not in m.calls[1][-1].content
+    assert "4600" in turn.unmapped and len(turn.target_relations) == 1
+
+
+def test_leak_in_the_laws_fails_without_burning_retries(sample_frame, libs, vocab):
+    c = [Constraint(id="e1.fill", ratio="fill", of="e1", value=12.5, source_basis="t")]
+    ext = Extraction(relations=[FILLS], terms=[], numeric_claims=[], mechanisms=[])
+    m = ScriptedLocal([ext])
+    with pytest.raises(LeakError):
+        Encoder(m, Teacher(ScriptedLocal([]), vocab, libs)).encode("x", sample_frame, c, libs["hydraulics"], {"12.5"}, "s1")
+    assert len(m.calls) == 1
+
+
+def test_forbidden_words_accumulate_across_retries(sample_frame, libs, vocab):
+    ext = Extraction(relations=[FILLS], terms=[], numeric_claims=[], mechanisms=[])
+    m = ScriptedLocal([ext, "the storage array", "the writer", "The feed pipe fills the tank."])
+    Encoder(m, Teacher(ScriptedLocal([]), vocab, libs)).encode("x", sample_frame, [], libs["hydraulics"], set(), "s1")
+    last_correction = m.calls[3][-1].content
+    assert "storage array" in last_correction and "writer" in last_correction
+
+
+def test_nothing_mapped_means_no_writer_call(sample_frame, libs, vocab):
+    m = ScriptedLocal([Extraction(relations=[], terms=[], numeric_claims=[], mechanisms=[])])
+    turn, _ = Encoder(m, Teacher(ScriptedLocal([]), vocab, libs)).encode("x", sample_frame, [], libs["hydraulics"], set(), "s1")
+    assert len(m.calls) == 1 and turn.target_text.startswith("Laws of this system")
+
+
 def test_encode_retries_then_raises_on_leak(sample_frame, libs, vocab):
     ext = Extraction(relations=[FILLS], terms=["event stream", "storage array"], numeric_claims=[], mechanisms=[])
     m = ScriptedLocal([ext, "storage array is full", "the storage array!", "still storage array"])
