@@ -1,0 +1,101 @@
+# semproxy
+
+semproxy is a semantic proxy layer. You bring a problem from any domain, and semproxy restates it as a problem in an unrelated domain that follows the same dynamics. A hosted model reasons about that restated problem without ever seeing your topic. semproxy then translates the answer back and checks whether the reasoning still holds in your domain.
+
+The main use is bias isolation. Hosted models carry strong opinions about well-known topics: famous companies, popular frameworks, familiar debates. Stated as a tank that fills faster than it drains, the same problem gets reasoned from first principles.
+
+The design is in [docs/superpowers/specs/2026-11-23-semantic-proxy-layer-design.md](docs/superpowers/specs/2026-11-23-semantic-proxy-layer-design.md).
+
+## How it works
+
+semproxy maps structure, not words. Every element of your problem gets a dynamic role taken from bond graphs (effort, flow, storage, resistance and so on) or from stock-and-flow modeling (stock, inflow, outflow, delay, feedback). A storage array that fills up becomes a tank, not a pipe, because both store what flows in.
+
+A turn goes through these steps:
+
+1. A local model pulls the relations out of your message ("event stream fills storage array").
+2. Code maps them through the session's map ("feed pipe fills tank"). The local model writes them up as prose in the target domain.
+3. Measurements become dimensionless ratios ("the tank has a fill ratio of 0.92"). Raw numbers never leave your machine.
+4. Everything bound for the hosted model is scanned for original-topic words, your topic's name and raw values. A leak stops the turn.
+5. The hosted model answers. The local model pulls out its relations, code maps them back, and the local model writes the answer in your terms.
+6. The verifier checks the answer:
+   - words with no counterpart;
+   - mechanisms that don't exist in your domain;
+   - fixes aimed at the wrong limit (a stronger pipe for a full tank);
+   - numbers that contradict the measurements;
+   - whether the relations survive a round trip.
+
+   A local judge looks at whatever code can't settle.
+
+Every new topic goes through a curator first. The curator is a separate hosted session that drafts the map for you to confirm. When a word comes up that the map doesn't cover, the local model proposes a counterpart. The turn carries on with that proposal marked as provisional, and you confirm or reject it later in `semproxy review`. As you confirm terms, a topic's vocabulary grows and new proposals become rare.
+
+## Setup
+
+You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+
+```fish
+uv sync
+```
+
+For real use, run llama-server with a local model on port 8080. semproxy talks to its OpenAI-compatible chat endpoint and asks for JSON-schema output. The design doc's hardware section lists models that fit in 16 GB of VRAM.
+
+## Using it
+
+The commands run from this checkout, which is where they find `config/`. From anywhere else, pass `--config-dir`.
+
+Start a new topic: describe your problem in a text file, then let the curator draft maps.
+
+```fish
+uv run semproxy curate --domain my-topic --describe problem.txt --hosted mock:replies.json
+```
+
+Talk through the proxy:
+
+```fish
+uv run semproxy chat --domain my-topic --hosted mock:replies.json
+```
+
+Each answer comes back in your terms, followed by one line per flag, for example `[error] role_consistency: ...`. These options and commands are available:
+
+- `--constraints FILE` adds measurements (a JSON telemetry file).
+- `--dual` also solves the problem in a second analogy and compares the recommended actions.
+- `--session ID` resumes a session.
+- `:switch` restates the problem in another analogy and starts a fresh hosted session.
+- `:quit` exits.
+
+Confirm or reject proposed terms:
+
+```fish
+uv run semproxy review --domain my-topic --hosted mock:replies.json
+```
+
+## Hosted provider: not connected yet
+
+`--hosted` accepts only `mock:FILE`, a JSON list of scripted replies. No real provider is connected yet, and that is deliberate. Hiding the topic from the hosted model also hides it from the provider's own safety checks, so semproxy needs its own harm screen before it talks to a real provider. The screen is the last task in the implementation plan. Once it exists, the proxy refuses to start with a real hosted model unless the screen is in place. Until then, only the scripted mock can be used.
+
+## Limits
+
+- Fidelity is bounded by map coverage. A mechanism outside the map is flagged; semproxy doesn't reason about it.
+- Assigning roles is the weakest step. The local model can type an element wrongly. The fixed role vocabulary, schema-constrained JSON, curator review and the role check all reduce the risk without removing it.
+- The verifier checks that structure carries across. It doesn't check that you described the problem correctly, so a wrong description comes back as a faithfully wrong answer.
+- The leak check matches whole words and number forms. It catches "storage array" and "46" but not "storage arrays" or a paraphrase.
+- The verifier reads sentence structure, not negation. "The tank is not full" still names the failure state.
+- Early sessions on a topic need more confirmations. The share falls as the vocabulary grows, and `semproxy review` shows it.
+- The curator session sees both domains. That suits bias isolation, but it rules out using semproxy to keep a topic confidential.
+
+## Data
+
+Everything is stored under `.semproxy/` (`--data-dir` changes this):
+
+- **Maps:** versioned and never edited in place. A change is a new version.
+- **Proposals:** the queue of terms waiting for your review.
+- **Sessions:** each session is pinned to the map version it started on.
+
+Session files hold your original messages and raw measurement values, so treat them as sensitive.
+
+## Tests
+
+```fish
+uv run python3 -m pytest -q
+```
+
+`tests/fidelity/` holds the fidelity reference set: six problems across four unrelated topics, each with a known-correct verdict. [docs/fidelity.md](docs/fidelity.md) explains what each case proves and how to run them against a real local model.
