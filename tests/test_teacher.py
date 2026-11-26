@@ -48,6 +48,26 @@ def test_ids_stay_unique_across_proposals(sample_frame, vocab, libs):
     assert p1.entry.id != p2.entry.id
 
 
+class _Failing:
+    def complete_json(self, messages, schema):
+        from semproxy.llm import LocalModelError
+
+        raise LocalModelError("down")
+
+
+def test_model_failure_yields_no_proposal_and_no_roles(sample_frame, vocab, libs):
+    t = Teacher(_Failing(), vocab, libs)
+    assert t.propose("throttle", "source", "ctx", sample_frame, None) is None
+    assert t.classify(["queue"], "ctx") == {}
+
+
+def test_propose_guards_empty_term_missing_library_and_target_side_collision(sample_frame, vocab, libs):
+    assert Teacher(ScriptedLocal([]), vocab, libs).propose("!!!", "source", "", sample_frame, None) is None
+    assert Teacher(ScriptedLocal([]), vocab, {}).propose("x", "source", "", sample_frame, None) is None
+    clash = TermProposal(role="resistance", target_term="ignored", source_term="writer", rationale="")
+    assert Teacher(ScriptedLocal([clash]), vocab, libs).propose("weir", "target", "", sample_frame, None) is None
+
+
 def test_classify_drops_unknown_roles_and_terms(vocab, libs):
     reply = json.dumps({"roles": [{"term": "Queue", "role": "stock"}, {"term": "x", "role": "pressure"},
                                   {"term": "other", "role": "flow"}]})

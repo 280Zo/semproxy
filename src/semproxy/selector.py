@@ -4,6 +4,7 @@ from semproxy.llm.base import LocalModel
 from semproxy.relations import extract
 from semproxy.store import MapStore
 from semproxy.teacher import Teacher
+from semproxy.validation import normalize_term
 
 
 class UnknownDomainError(LookupError):
@@ -58,7 +59,14 @@ class FrameSelector:
         if not frames:
             raise NoAdequateAnalogyError(uncovered=[], best=0.0)
 
-        terms = list(dict.fromkeys(extract(source_text, "source", frames[0], self.model).terms))
+        # A failed extraction propagates as LocalModelError: without terms there is nothing to score.
+        extracted = extract(source_text, "source", frames[0], self.model).terms
+        seen: dict[str, str] = {}
+        for term in extracted:
+            key = normalize_term(term)
+            if key:
+                seen.setdefault(key, term)
+        terms = list(seen.values())
         unknown_somewhere = [t for t in terms if any(f.lookup(t, "source") is None for f in frames)]
         roles = self.teacher.classify(unknown_somewhere, source_text) if unknown_somewhere else {}
 

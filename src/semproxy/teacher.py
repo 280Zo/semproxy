@@ -1,4 +1,5 @@
 import itertools
+import logging
 import uuid
 from datetime import datetime
 
@@ -6,11 +7,13 @@ from pydantic import BaseModel, ConfigDict
 
 from semproxy.frame import Frame, Side
 from semproxy.laws import TargetLibrary
-from semproxy.llm.base import LocalModel, Message
+from semproxy.llm.base import LocalModel, LocalModelError, Message
 from semproxy.roles import RoleVocabulary
 from semproxy.schema import Element, Provenance
 from semproxy.store import Proposal
 from semproxy.validation import normalize_term
+
+log = logging.getLogger(__name__)
 
 
 class TermProposal(BaseModel):
@@ -66,7 +69,12 @@ Reply as JSON with role, source_term, target_term and a one-sentence rationale."
             ),
             Message(role="user", content=f"Term ({side} side): {term}\nWhere it appeared: {context}"),
         ]
-        reply = self.model.complete_json(messages, TermProposal)
+        try:
+            reply = self.model.complete_json(messages, TermProposal)
+        except LocalModelError:
+            # The term stays unmapped and is flagged by the verifier; a failed proposal never blocks a turn.
+            log.warning("local model gave no usable term proposal")
+            return None
 
         if not self.vocab.has(reply.role) or reply.role not in library.supported_roles:
             return None
@@ -110,7 +118,12 @@ Reply as JSON with role, source_term, target_term and a one-sentence rationale."
             ),
             Message(role="user", content="Terms:\n" + "\n".join(f"- {t}" for t in terms) + f"\n\nText:\n{context}"),
         ]
-        reply = self.model.complete_json(messages, _Classification)
+        try:
+            reply = self.model.complete_json(messages, _Classification)
+        except LocalModelError:
+            # Without roles, coverage can only go down, so selection fails safe.
+            log.warning("local model gave no usable role classification")
+            return {}
         wanted = {normalize_term(t): t for t in terms}
         roles: dict[str, str] = {}
         for item in reply.roles:
