@@ -1,5 +1,6 @@
 from semproxy.verifier.checks import (
     JudgeVerdict,
+    check_dual_agreement,
     check_mechanisms,
     check_quantitative,
     check_role_consistency,
@@ -17,6 +18,7 @@ __all__ = [
     "JudgeVerdict",
     "VerificationReport",
     "Verifier",
+    "check_dual_agreement",
     "check_mechanisms",
     "check_quantitative",
     "check_role_consistency",

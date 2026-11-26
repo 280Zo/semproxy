@@ -152,6 +152,9 @@ class ProposalQueue:
             raise ValueError(f"proposal id {p.id!r} already exists")
         self._save(p.domain_key, [*proposals, p])
 
+    def all(self, domain_key: str) -> list[Proposal]:
+        return self._load(domain_key)
+
     def pending(self, domain_key: str) -> list[Proposal]:
         return [p for p in self._load(domain_key) if p.status == "pending"]
 

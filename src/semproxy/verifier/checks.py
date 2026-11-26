@@ -245,6 +245,21 @@ def check_round_trip(decoded: DecodedTurn, frame: Frame, model: LocalModel, thre
     return finish("round_trip", flags, checked=len(reference))
 
 
+# 6. Two-analogy agreement (opt-in) ------------------------------------------------------------
+
+def check_dual_agreement(primary: list[Relation], secondary: list[Relation], threshold: float = 0.7) -> CheckResult:
+    a = {_key(r) for r in primary if r.kind == "action"}
+    b = {_key(r) for r in secondary if r.kind == "action"}
+    if not a and not b:
+        return CheckResult(name="dual_analogy", status="skipped", note="neither analogy recommended an action")
+    score = len(a & b) / len(a | b)
+    flags = []
+    if score < threshold:
+        flags.append(Flag(check="dual_analogy", severity="warn", claim="recommended actions",
+                          reason=f"the two analogies agree on only {score:.0%} of the recommended actions"))
+    return finish("dual_analogy", flags, checked=len(a | b))
+
+
 # 7. Local judge -------------------------------------------------------------------------------
 
 def run_judge(items: list[str], context: str, model: LocalModel) -> CheckResult:
