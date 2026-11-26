@@ -62,6 +62,22 @@ def test_frame_for_includes_pending_provisional_entries_for_the_current_target(t
     assert frame.lookup("resistor", "target") is None and frame.lookup("weir", "target") is None
 
 
+def test_confirmed_additions_stay_in_a_pinned_session(tmp_path, sample_map):
+    ms = MapStore(tmp_path)
+    ms.save_map(sample_map)
+    ss = SessionStore(tmp_path)
+    st = ss.create("data-capture", Frame(ms.latest("data-capture", "hydraulics")))
+    valve = sample_map.elements[1].model_copy(update={"id": "prov-1", "source": "throttle", "target": "valve", "status": "provisional"})
+    st.provisional = [Proposal(id="p1", domain_key="data-capture", target_domain="hydraulics", entry=valve, rationale="",
+                               session_id=st.session_id, created_at=datetime.now(), status="confirmed")]
+    assert ss.frame_for(st, ms).lookup("valve", "target") is not None
+
+
+def test_convergence_rejects_empty_window(tmp_path):
+    with pytest.raises(ValueError):
+        SessionStore(tmp_path).convergence("data-capture", last_n=0)
+
+
 def test_switch_policy_and_apply_switch(tmp_path, sample_map):
     state = SessionState(session_id="a" * 32, domain_key="data-capture", frame_history=[REF],
                          hosted_history=[Message(role="system", content="old"), Message(role="user", content="x")],

@@ -73,7 +73,7 @@ class SessionStore:
         _atomic_write(self._path(state.session_id), state.model_dump_json(indent=2))
 
     def frame_for(self, state: SessionState, store: MapStore) -> Frame:
-        """The pinned map version for this session plus the session's provisional entries for that target."""
+        """The pinned map version plus the session's pending and confirmed additions for that target."""
         ref = state.current_frame_ref
         m = store.get(state.domain_key, ref.target_domain, ref.version)
         if m.map_id != ref.map_id:
@@ -81,13 +81,16 @@ class SessionStore:
         entries = tuple(
             p.entry
             for p in state.provisional
-            if p.target_domain == ref.target_domain and p.status == "pending" and isinstance(p.entry, (Element, Process))
+            # Confirmed entries stay too: the session is pinned to a map version that predates them (spec §9).
+            if p.target_domain == ref.target_domain and p.status != "rejected" and isinstance(p.entry, (Element, Process))
         )
         return Frame(m, entries)
 
     def convergence(self, domain_key: str, last_n: int = 20) -> float | None:
         """Share of the domain's most recent turns that needed a new term proposal (spec §10)."""
         validate_domain_key(domain_key)
+        if last_n < 1:
+            raise ValueError("last_n must be at least 1")
         if not self.root.is_dir():
             return None
         turns: list[TurnRecord] = []
