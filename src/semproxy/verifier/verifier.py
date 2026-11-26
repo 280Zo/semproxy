@@ -13,7 +13,7 @@ from semproxy.verifier.checks import (
     check_unmapped,
     run_judge,
 )
-from semproxy.verifier.report import VerificationReport
+from semproxy.verifier.report import Flag, VerificationReport
 
 
 class Verifier:
@@ -28,8 +28,17 @@ class Verifier:
         library: TargetLibrary,
         constraints: list[Constraint],
     ) -> VerificationReport:
+        unmapped = check_unmapped(decoded, frame)
+        x = decoded.target_extraction
+        if not (x.relations or x.mechanisms or x.numeric_claims):
+            # An answer the proxy could not read is unverified, never "ok".
+            reason = "the answer is empty" if not decoded.hosted_text.strip() else "nothing in the answer could be read for checking"
+            unmapped = unmapped.model_copy(update={
+                "status": "flagged",
+                "flags": [*unmapped.flags, Flag(check="unmapped", severity="error", claim="(whole answer)", reason=reason)],
+            })
         results = [
-            check_unmapped(decoded, frame),
+            unmapped,
             check_mechanisms(decoded, frame, library, constraints),
             check_role_consistency(decoded, frame, constraints),
             check_quantitative(decoded, frame, constraints),

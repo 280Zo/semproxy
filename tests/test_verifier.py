@@ -14,7 +14,15 @@ def test_verify_empty_answer_flags_not_crash(sample_frame, libs, vocab):
     decoded, _ = Decoder(m, Teacher(m, vocab, libs)).decode("", sample_frame, "s1")
     report = Verifier(ScriptedLocal([])).verify(encoded_stub(), decoded, sample_frame, libs["hydraulics"], [])
     assert [r.name for r in report.results] == ORDER
-    assert report.ok
+    assert report.ok is False
+    assert any(f.claim == "(whole answer)" and "empty" in f.reason for f in report.flags)
+
+
+def test_unreadable_answer_is_not_ok(sample_frame, libs):
+    d = decoded_with(sample_frame)
+    report = Verifier(ScriptedLocal([])).verify(encoded_stub(), d, sample_frame, libs["hydraulics"], [])
+    assert report.ok is False
+    assert any("could be read" in f.reason for f in report.flags)
 
 
 def test_verify_runs_in_order_and_sends_warnings_to_the_judge(sample_frame, libs):

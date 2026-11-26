@@ -17,6 +17,7 @@ Rules:
 - Each source term and each target term may appear in exactly one entry (aliases included).
 - Write conditions, validity ranges and triggers as expressions when possible, using only names like e1.fill, numbers, comparisons, and/or/not, + - * /, and the functions ratio, min, max, abs. Otherwise write them as text.
 - Bind measurable quantities to elements as ratios (numerator / denominator measurement names).
+- List the normal operating state first in "states"; later states reached by transitions are treated as failure states.
 - List as breakpoints any target mechanism that has no counterpart in the source.
 - Reply with one JSON object and nothing else."""
 

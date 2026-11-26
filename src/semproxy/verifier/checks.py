@@ -105,33 +105,46 @@ def check_mechanisms(decoded: DecodedTurn, frame: Frame, library: TargetLibrary,
                 elif result is False:
                     flags.append(Flag(check="mechanism", severity="warn", claim=name,
                                       reason=f"{element.target} is outside its valid range ({condition.expr})"))
-    note = f"validity not evaluated (unknown quantities): {'; '.join(skipped)}" if skipped else ""
+    note = f"validity not evaluated (unknown quantity or bad expression): {'; '.join(skipped)}" if skipped else ""
     return finish("mechanism", flags, checked=len(mechanisms), note=note)
 
 
 # 3. Role consistency --------------------------------------------------------------------------
 
 def _failure_states(frame: Frame):
+    """States a transition leads into, except the first listed state, which is the normal regime."""
+    live = [s for s in frame.map.states if s.status in _LIVE]
     destinations = {t.to_id for t in frame.map.transitions}
-    return [s for s in frame.map.states if s.status in _LIVE and s.id in destinations]
+    normal = live[0].id if live else None
+    return [s for s in live if s.id in destinations and s.id != normal]
+
+
+def _governed_by_state(state) -> set[str]:
+    if state.condition.expr is None:
+        return set()
+    return {n.split(".")[0] for n in names(parse(state.condition.expr))}
 
 
 def _active_thresholds(decoded: DecodedTurn, frame: Frame, env: dict[str, float]) -> list[Element]:
+    """Limits the answer or the measurements show as breached. Merely mentioning a limit does not count."""
     thresholds = {e.id: e for e in _elements(frame) if e.role == "threshold" and e.governs}
+    failure_states = {s.id: s for s in _failure_states(frame)}
     active: dict[str, Element] = {}
     for r in decoded.target_extraction.relations:
-        if r.kind in ("state", "causal"):
-            for term in (r.subject, r.object):
-                element = _element(frame, term)
-                if element is not None and element.id in thresholds:
-                    active[element.id] = element
-    for state in _failure_states(frame):
-        if state.condition.expr is None or _eval(state.condition.expr, env) is not True:
+        if r.kind != "state":
             continue
-        governed = {n.split(".")[0] for n in names(parse(state.condition.expr))}
+        ends = [frame.lookup(t, "target") for t in (r.subject, r.object)]
+        ids = {e.id for e in ends if e is not None}
+        governed = {e for s in ends if s is not None and s.id in failure_states for e in _governed_by_state(s)}
         for t in thresholds.values():
-            if t.governs in governed:
+            # "tank overflows tank rim": the limit and the thing it governs are both named in one state relation.
+            if (t.id in ids and t.governs in ids) or t.governs in governed:
                 active[t.id] = t
+    for state in failure_states.values():
+        if state.condition.expr is not None and _eval(state.condition.expr, env) is True:
+            for t in thresholds.values():
+                if t.governs in _governed_by_state(state):
+                    active[t.id] = t
     return list(active.values())
 
 
@@ -140,29 +153,46 @@ def _neighbours(frame: Frame, element_id: str) -> set[str]:
     for p in frame.map.processes:
         if p.status in _LIVE and element_id in (p.from_id, p.to_id):
             linked |= {p.from_id, p.to_id}
+    for e in _elements(frame):
+        if e.id == element_id and e.governs:
+            linked.add(e.governs)
     return linked
 
 
 def check_role_consistency(decoded: DecodedTurn, frame: Frame, constraints: list[Constraint]) -> CheckResult:
-    active = _active_thresholds(decoded, frame, constraint_env(constraints))
-    if not active:
-        return CheckResult(name="role_consistency", status="skipped", note="no active failure to check actions against")
-    governed = {t.governs for t in active}
-    flags: list[Flag] = []
     actions = [r for r in decoded.target_extraction.relations if r.kind == "action"]
+    active = _active_thresholds(decoded, frame, constraint_env(constraints))
+    if not actions:
+        return CheckResult(name="role_consistency", status="skipped", note="the answer recommends no action")
+    flags: list[Flag] = []
+    if not active:
+        for r in actions:
+            flags.append(Flag(check="role_consistency", severity="info", claim=_describe(r),
+                              reason="no breached limit was identified, so this action was not checked"))
+        return finish("role_consistency", flags, checked=0)
+
+    governed = {t.governs for t in active}
+    checked = 0
     for r in actions:
         target = _element(frame, r.object)
         if target is None:
+            flags.append(Flag(check="role_consistency", severity="warn", claim=_describe(r),
+                              reason="acts on something with no mapping, so it cannot be checked"))
             continue
         if r.action in ("raise_limit", "lower_limit"):
+            checked += 1
             if target.id not in {t.id for t in active} and target.governs not in governed:
                 flags.append(Flag(check="role_consistency", severity="error", claim=_describe(r),
                                   reason=f"changes a limit that does not govern the failing part ({', '.join(t.target for t in active)})"))
         elif r.action in ("increase", "decrease"):
+            checked += 1
             if not any(g in _neighbours(frame, target.id) for g in governed):
                 flags.append(Flag(check="role_consistency", severity="warn", claim=_describe(r),
                                   reason="acts on something not directly connected to the failing part"))
-    return finish("role_consistency", flags, checked=len(actions))
+        else:
+            flags.append(Flag(check="role_consistency", severity="info", claim=_describe(r),
+                              reason=f"'{r.action}' actions are not checked against limits"))
+    return finish("role_consistency", flags, checked=checked)
 
 
 # 4. Quantitative ------------------------------------------------------------------------------
@@ -176,6 +206,8 @@ def check_quantitative(decoded: DecodedTurn, frame: Frame, constraints: list[Con
     for claim in decoded.target_extraction.numeric_claims:
         element = _element(frame, claim.element)
         if element is None:
+            flags.append(Flag(check="quantitative", severity="warn", claim=f"{claim.element} {claim.ratio} = {claim.value:g}",
+                              reason="refers to something with no mapping, so it cannot be checked"))
             continue
         key = f"{element.id}.{claim.ratio}"
         claimed[key] = claim.value

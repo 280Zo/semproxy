@@ -38,7 +38,58 @@ def test_failure_detected_from_measured_state_without_being_named(sample_frame):
     d = decoded_with(sample_frame, relations=[_act("raise_limit", "pipe rating")])
     assert check_role_consistency(d, sample_frame, FULL).flags[0].severity == "error"
     healthy = [Constraint(id="e1.fill", ratio="fill", of="e1", value=0.4, source_basis="t")]
-    assert check_role_consistency(d, sample_frame, healthy).status == "skipped"
+    r = check_role_consistency(d, sample_frame, healthy)
+    assert [f.severity for f in r.flags] == ["info"] and r.checked == 0
+
+
+def test_naming_both_limits_in_a_causal_sentence_does_not_excuse_the_wrong_fix(sample_frame):
+    d = decoded_with(sample_frame, relations=[
+        Relation(subject="pipe rating", predicate="limits", object="feed pipe", kind="causal"),
+        OVERFLOWS, _act("raise_limit", "pipe rating")])
+    assert [f.severity for f in check_role_consistency(d, sample_frame, []).flags] == ["error"]
+
+
+def test_a_limit_mentioned_in_a_state_without_its_governed_part_is_not_active(sample_frame):
+    d = decoded_with(sample_frame, relations=[
+        Relation(subject="tank", predicate="overflows", object="pipe rating", kind="state"),
+        _act("raise_limit", "pipe rating")])
+    assert check_role_consistency(d, sample_frame, []).flags[0].severity == "info"
+
+
+def test_naming_a_failure_state_activates_its_limit(sample_frame):
+    d = decoded_with(sample_frame, relations=[Relation(subject="tank", predicate="is", object="tank full", kind="state"),
+                                              _act("raise_limit", "pipe rating")])
+    assert check_role_consistency(d, sample_frame, []).flags[0].severity == "error"
+
+
+def test_recovery_transition_does_not_make_the_normal_state_a_failure(sample_frame):
+    from semproxy.frame import Frame
+    from semproxy.schema import Transition
+
+    m = sample_frame.map.model_copy(deep=True)
+    m.transitions.append(Transition(from_id="s1", to_id="s0", trigger=Condition(expr="e1.fill < 1")))
+    frame = Frame(m)
+    healthy = [Constraint(id="e1.fill", ratio="fill", of="e1", value=0.4, source_basis="t")]
+    d = decoded_with(frame, relations=[_act("raise_limit", "pipe rating")])
+    assert check_role_consistency(d, frame, healthy).flags[0].severity == "info"
+
+
+def test_unresolvable_and_unchecked_actions_are_flagged(sample_frame):
+    d = decoded_with(sample_frame, relations=[OVERFLOWS, _act("raise_limit", "spillway"), _act("add", "tank rim")])
+    r = check_role_consistency(d, sample_frame, [])
+    assert sorted(f.severity for f in r.flags) == ["info", "warn"] and r.checked == 0
+    assert check_role_consistency(decoded_with(sample_frame, relations=[OVERFLOWS]), sample_frame, []).status == "skipped"
+
+
+def test_increase_on_a_limit_counts_as_connected_through_governs(sample_frame):
+    d = decoded_with(sample_frame, relations=[OVERFLOWS, _act("increase", "tank rim")])
+    assert check_role_consistency(d, sample_frame, []).status == "passed"
+
+
+def test_unresolvable_numeric_claim_warns(sample_frame):
+    c = [Constraint(id="e1.fill", ratio="fill", of="e1", value=0.92, source_basis="t")]
+    d = decoded_with(sample_frame, numeric_claims=[NumericClaim(element="spillway", ratio="fill", value=0.5)])
+    assert check_quantitative(d, sample_frame, c).flags[0].severity == "warn"
 
 
 def test_increase_on_connected_part_passes_and_unconnected_warns(sample_frame):
