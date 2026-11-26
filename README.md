@@ -82,6 +82,8 @@ Hiding the topic from the hosted model also hides it from the provider's own saf
 
 As a release gate, the proxy refuses to start with a real hosted model unless a screen is in place. The command line always runs with one.
 
+[docs/harm-screen.md](docs/harm-screen.md) explains how a message is checked and how to add categories or make the screen stricter.
+
 ## Limits
 
 - Fidelity is bounded by map coverage. A mechanism outside the map is flagged; semproxy doesn't reason about it.
