@@ -1,0 +1,32 @@
+{
+  "map_id": "emergency-hydraulics",
+  "version": 1,
+  "domain_key": "emergency-department",
+  "source_domain": "emergency department",
+  "target_domain": "hydraulics",
+  "role_vocabulary_version": "1",
+  "elements": [
+    {"id": "e1", "source": "waiting room", "target": "basin", "role": "storage", "framework": "bond_graph",
+     "quantities": [{"ratio": "fill", "numerator": "patients_waiting", "denominator": "seats"}],
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Holds arrivals until they are seen."}},
+    {"id": "e2", "source": "ambulance arrivals", "target": "inlet pipe", "role": "flow", "framework": "bond_graph",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Incoming rate."}},
+    {"id": "e3", "source": "treatment bays", "target": "outlet", "role": "flow", "framework": "bond_graph",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Outgoing rate."}},
+    {"id": "e4", "source": "seat limit", "target": "basin brim", "role": "threshold", "framework": "common", "governs": "e1",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Past it, arrivals have nowhere to wait."}}
+  ],
+  "processes": [
+    {"id": "p1", "source": "brings patients into", "target": "fills", "role": "flow", "from_id": "e2", "to_id": "e1",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Inflow."}},
+    {"id": "p2", "source": "sends patients to", "target": "drains to", "role": "flow", "from_id": "e1", "to_id": "e3",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Outflow."}}
+  ],
+  "states": [
+    {"id": "s0", "source": "waiting room coping", "target": "basin below brim", "condition": {"expr": "e1.fill < 1"},
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Normal."}},
+    {"id": "s1", "source": "waiting room overflowing", "target": "basin spilling", "condition": {"expr": "e1.fill >= 1"},
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Failure."}}
+  ],
+  "transitions": [{"from_id": "s0", "to_id": "s1", "trigger": {"expr": "e1.fill >= 1"}}]
+}

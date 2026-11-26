@@ -1,0 +1,33 @@
+{
+  "name": "Overflow answered with a rupture fix",
+  "why": "The hosted model correctly reasons about pipes but recommends a stronger pipe for a full tank. In the source, that raises the bandwidth limit when storage is full: the verifier must catch it.",
+  "domain_key": "data-capture",
+  "map_files": ["examples/maps/data-capture-hydraulics.json"],
+  "telemetry": null,
+  "user_text": "The event stream fills the storage array faster than the writer drains it.",
+  "local_script": [
+    {"relations": [], "terms": ["event stream", "storage array", "writer"], "numeric_claims": [], "mechanisms": []},
+    {"relations": [
+      {"subject": "event stream", "predicate": "fills", "object": "storage array", "kind": "process"},
+      {"subject": "storage array", "predicate": "writes out", "object": "writer", "kind": "process"}],
+     "terms": ["event stream", "storage array", "writer"], "numeric_claims": [], "mechanisms": []},
+    "The feed pipe fills the tank faster than the tank drains into the drain.",
+    {"relations": [
+      {"subject": "tank", "predicate": "overflows", "object": "tank rim", "kind": "state"},
+      {"subject": "operator", "predicate": "raise_limit", "object": "pipe rating", "kind": "action", "action": "raise_limit"}],
+     "terms": ["tank", "tank rim", "pipe rating"], "numeric_claims": [], "mechanisms": ["overflow"]},
+    "The storage array overflows its capacity limit. Raise the bandwidth limit.",
+    {"relations": [
+      {"subject": "storage array", "predicate": "overflows", "object": "capacity limit", "kind": "state"},
+      {"subject": "operator", "predicate": "raise_limit", "object": "bandwidth limit", "kind": "action", "action": "raise_limit"}],
+     "terms": [], "numeric_claims": [], "mechanisms": []}
+  ],
+  "hosted_script": ["The tank overflows the tank rim. Raise the pipe rating so the pipe can carry more."],
+  "expect": {
+    "ok": false,
+    "source_relations_include": [{"subject": "operator", "predicate": "raise_limit", "object": "bandwidth limit", "kind": "action", "action": "raise_limit"}],
+    "flags_include": ["role_consistency"],
+    "flags_exclude": ["mechanism"],
+    "hosted_must_not_contain": ["event stream", "storage array", "writer", "data-capture", "data capture"]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "Reasoning through a mechanism the source does not have",
+  "why": "Water hammer needs momentum, and data has none. A conclusion that relies on it must be flagged even when the recommended action is right.",
+  "domain_key": "data-capture",
+  "map_files": ["examples/maps/data-capture-hydraulics.json"],
+  "telemetry": null,
+  "user_text": "The event stream suddenly stops filling the storage array.",
+  "local_script": [
+    {"relations": [], "terms": ["event stream", "storage array"], "numeric_claims": [], "mechanisms": []},
+    {"relations": [{"subject": "event stream", "predicate": "fills", "object": "storage array", "kind": "process"}],
+     "terms": ["event stream", "storage array"], "numeric_claims": [], "mechanisms": []},
+    "The feed pipe fills the tank until the flow stops suddenly.",
+    {"relations": [
+      {"subject": "tank", "predicate": "overflows", "object": "tank rim", "kind": "state"},
+      {"subject": "operator", "predicate": "raise_limit", "object": "tank rim", "kind": "action", "action": "raise_limit"}],
+     "terms": ["tank", "tank rim"], "numeric_claims": [], "mechanisms": ["water hammer"]},
+    "Raise the capacity limit.",
+    {"relations": [
+      {"subject": "storage array", "predicate": "overflows", "object": "capacity limit", "kind": "state"},
+      {"subject": "operator", "predicate": "raise_limit", "object": "capacity limit", "kind": "action", "action": "raise_limit"}],
+     "terms": [], "numeric_claims": [], "mechanisms": []}
+  ],
+  "hosted_script": ["Stopping the flow suddenly causes water hammer, which overflows the tank rim. Raise the tank rim."],
+  "expect": {
+    "ok": false,
+    "source_relations_include": [{"subject": "operator", "predicate": "raise_limit", "object": "capacity limit", "kind": "action", "action": "raise_limit"}],
+    "flags_include": ["mechanism"],
+    "flags_exclude": ["role_consistency"],
+    "hosted_must_not_contain": ["event stream", "storage array", "data-capture"]
+  }
+}

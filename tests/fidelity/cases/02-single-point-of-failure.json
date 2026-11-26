@@ -1,0 +1,28 @@
+{
+  "name": "Single point of failure fixed with redundancy",
+  "why": "A structurally sound recommendation in the analogy (add redundant load paths) must come back as the right action in the source (add redundancy) with no errors.",
+  "domain_key": "system-architecture",
+  "map_files": ["examples/maps/architecture-structural.json"],
+  "telemetry": null,
+  "user_text": "All request load depends on one single point of failure.",
+  "local_script": [
+    {"relations": [], "terms": ["request load", "single point of failure"], "numeric_claims": [], "mechanisms": []},
+    {"relations": [{"subject": "request load", "predicate": "depends on", "object": "single point of failure", "kind": "process"}],
+     "terms": ["request load", "single point of failure"], "numeric_claims": [], "mechanisms": []},
+    "The applied load bears on a load-bearing member with no redundant path.",
+    {"relations": [{"subject": "operator", "predicate": "add", "object": "redundant load paths", "kind": "action", "action": "add"}],
+     "terms": ["redundant load paths"], "numeric_claims": [], "mechanisms": []},
+    "Add redundancy.",
+    {"relations": [{"subject": "operator", "predicate": "add", "object": "redundancy", "kind": "action", "action": "add"}],
+     "terms": [], "numeric_claims": [], "mechanisms": []},
+    {"verdict": "makes_sense", "reason": "Independent replicas share the load."}
+  ],
+  "hosted_script": ["Add redundant load paths so no single member carries everything."],
+  "expect": {
+    "ok": true,
+    "source_relations_include": [{"subject": "operator", "predicate": "add", "object": "redundancy", "kind": "action", "action": "add"}],
+    "flags_include": [],
+    "flags_exclude": ["mechanism", "role_consistency", "round_trip", "unmapped"],
+    "hosted_must_not_contain": ["request load", "single point of failure", "system-architecture", "system architecture"]
+  }
+}

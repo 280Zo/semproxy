@@ -1,0 +1,31 @@
+{
+  "map_id": "backlog-hydraulics",
+  "version": 1,
+  "domain_key": "team-backlog",
+  "source_domain": "team work backlog",
+  "target_domain": "hydraulics",
+  "role_vocabulary_version": "1",
+  "elements": [
+    {"id": "e1", "source": "backlog", "target": "reservoir", "role": "stock", "framework": "stock_flow",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Accumulates work not yet done."}},
+    {"id": "e2", "source": "incoming requests", "target": "inflow stream", "role": "inflow", "framework": "stock_flow",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Adds to the stock."}},
+    {"id": "e3", "source": "team throughput", "target": "outlet", "role": "outflow", "framework": "stock_flow",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Drains the stock."}},
+    {"id": "e4", "source": "team capacity", "target": "spillway level", "role": "threshold", "framework": "common", "governs": "e1",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Past it, work spills over into delay."}}
+  ],
+  "processes": [
+    {"id": "p1", "source": "adds to", "target": "feeds", "role": "inflow", "from_id": "e2", "to_id": "e1",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Inflow."}},
+    {"id": "p2", "source": "is worked off by", "target": "releases through", "role": "outflow", "from_id": "e1", "to_id": "e3",
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Outflow."}}
+  ],
+  "states": [
+    {"id": "s0", "source": "backlog manageable", "target": "reservoir below spillway", "condition": {"text": "work arrives no faster than it is done"},
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Normal."}},
+    {"id": "s1", "source": "backlog overflowing", "target": "reservoir spilling", "condition": {"text": "work arrives faster than it is done"},
+     "status": "confirmed", "provenance": {"proposed_by": "user", "confirmed_by": "user", "confirmed_at": "2026-11-26", "rationale": "Failure."}}
+  ],
+  "transitions": [{"from_id": "s0", "to_id": "s1", "trigger": {"text": "inflow exceeds outflow"}}]
+}

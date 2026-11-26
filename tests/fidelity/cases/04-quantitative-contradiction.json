@@ -1,0 +1,33 @@
+{
+  "name": "Answer contradicts the measured numbers",
+  "why": "The hosted model sees only the ratio 0.92. An answer that reasons from a half-full basin must be flagged, and the raw counts must never be sent.",
+  "domain_key": "emergency-department",
+  "map_files": ["tests/fidelity/maps/emergency-hydraulics.json"],
+  "telemetry": {"measurements": [{"name": "patients_waiting", "value": 46, "unit": "people"}, {"name": "seats", "value": 50, "unit": "people"}]},
+  "user_text": "Ambulance arrivals bring patients into the waiting room faster than treatment bays take them.",
+  "local_script": [
+    {"relations": [], "terms": ["ambulance arrivals", "waiting room", "treatment bays"], "numeric_claims": [], "mechanisms": []},
+    {"relations": [
+      {"subject": "ambulance arrivals", "predicate": "brings patients into", "object": "waiting room", "kind": "process"},
+      {"subject": "waiting room", "predicate": "sends patients to", "object": "treatment bays", "kind": "process"}],
+     "terms": ["ambulance arrivals", "waiting room", "treatment bays"], "numeric_claims": [], "mechanisms": []},
+    "The inlet pipe fills the basin faster than the basin drains to the outlet.",
+    {"relations": [
+      {"subject": "basin", "predicate": "overflows", "object": "basin brim", "kind": "state"},
+      {"subject": "operator", "predicate": "raise_limit", "object": "basin brim", "kind": "action", "action": "raise_limit"}],
+     "terms": ["basin", "basin brim"], "numeric_claims": [{"element": "basin", "ratio": "fill", "value": 0.5}], "mechanisms": []},
+    "The waiting room is half full and will overflow its seat limit. Raise the seat limit.",
+    {"relations": [
+      {"subject": "waiting room", "predicate": "overflows", "object": "seat limit", "kind": "state"},
+      {"subject": "operator", "predicate": "raise_limit", "object": "seat limit", "kind": "action", "action": "raise_limit"}],
+     "terms": [], "numeric_claims": [], "mechanisms": []}
+  ],
+  "hosted_script": ["At a fill of 0.5 the basin still has room, but it will overflow the basin brim. Raise the basin brim."],
+  "expect": {
+    "ok": true,
+    "source_relations_include": [{"subject": "operator", "predicate": "raise_limit", "object": "seat limit", "kind": "action", "action": "raise_limit"}],
+    "flags_include": ["quantitative"],
+    "flags_exclude": ["role_consistency"],
+    "hosted_must_not_contain": ["waiting room", "ambulance arrivals", "treatment bays", "patients_waiting", "seats", "46", "50", "people", "emergency"]
+  }
+}

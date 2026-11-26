@@ -1,0 +1,37 @@
+{
+  "name": "A term the map does not cover yet",
+  "why": "The local model proposes a counterpart, the turn completes without waiting for confirmation, and conclusions that rely on the provisional mapping are marked.",
+  "domain_key": "data-capture",
+  "map_files": ["examples/maps/data-capture-hydraulics.json"],
+  "telemetry": null,
+  "user_text": "The event stream fills the storage array, and a throttle limits the event stream.",
+  "local_script": [
+    {"relations": [], "terms": ["event stream", "storage array"], "numeric_claims": [], "mechanisms": []},
+    {"relations": [
+      {"subject": "event stream", "predicate": "fills", "object": "storage array", "kind": "process"},
+      {"subject": "throttle", "predicate": "limits", "object": "event stream", "kind": "causal"}],
+     "terms": ["event stream", "storage array", "throttle"], "numeric_claims": [], "mechanisms": []},
+    {"role": "resistance", "target_term": "valve", "source_term": "throttle", "rationale": "Both restrict flow."},
+    "The feed pipe fills the tank. A valve limits the feed pipe.",
+    {"relations": [
+      {"subject": "valve", "predicate": "limits", "object": "feed pipe", "kind": "causal"},
+      {"subject": "tank", "predicate": "overflows", "object": "tank rim", "kind": "state"},
+      {"subject": "operator", "predicate": "raise_limit", "object": "tank rim", "kind": "action", "action": "raise_limit"}],
+     "terms": ["valve", "tank", "tank rim"], "numeric_claims": [], "mechanisms": ["overflow"]},
+    "The throttle limits the event stream. Raise the capacity limit.",
+    {"relations": [
+      {"subject": "throttle", "predicate": "limits", "object": "event stream", "kind": "causal"},
+      {"subject": "storage array", "predicate": "overflows", "object": "capacity limit", "kind": "state"},
+      {"subject": "operator", "predicate": "raise_limit", "object": "capacity limit", "kind": "action", "action": "raise_limit"}],
+     "terms": [], "numeric_claims": [], "mechanisms": []}
+  ],
+  "hosted_script": ["The valve limits the feed pipe, but the tank still overflows the tank rim. Raise the tank rim."],
+  "expect": {
+    "ok": true,
+    "proposals": 1,
+    "source_relations_include": [{"subject": "throttle", "predicate": "limits", "object": "event stream", "kind": "causal"}],
+    "flags_include": ["unmapped"],
+    "flags_exclude": ["role_consistency", "mechanism"],
+    "hosted_must_not_contain": ["throttle", "event stream", "storage array"]
+  }
+}

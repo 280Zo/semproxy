@@ -1,0 +1,33 @@
+{
+  "name": "A non-technical topic as stock and flow",
+  "why": "The proxy is domain-general: a team's growing backlog maps to a spilling reservoir, and the fix (more outlet) comes back as more throughput with a clean report.",
+  "domain_key": "team-backlog",
+  "map_files": ["tests/fidelity/maps/backlog-hydraulics.json"],
+  "telemetry": null,
+  "user_text": "Incoming requests add to the backlog faster than it is worked off by team throughput.",
+  "local_script": [
+    {"relations": [], "terms": ["incoming requests", "backlog", "team throughput"], "numeric_claims": [], "mechanisms": []},
+    {"relations": [
+      {"subject": "incoming requests", "predicate": "adds to", "object": "backlog", "kind": "process"},
+      {"subject": "backlog", "predicate": "is worked off by", "object": "team throughput", "kind": "process"}],
+     "terms": ["incoming requests", "backlog", "team throughput"], "numeric_claims": [], "mechanisms": []},
+    "The inflow stream feeds the reservoir, which releases through the outlet.",
+    {"relations": [
+      {"subject": "reservoir", "predicate": "spills over", "object": "spillway level", "kind": "state"},
+      {"subject": "operator", "predicate": "increase", "object": "outlet", "kind": "action", "action": "increase"}],
+     "terms": ["reservoir", "spillway level", "outlet"], "numeric_claims": [], "mechanisms": []},
+    "The backlog spills over team capacity. Increase team throughput.",
+    {"relations": [
+      {"subject": "backlog", "predicate": "spills over", "object": "team capacity", "kind": "state"},
+      {"subject": "operator", "predicate": "increase", "object": "team throughput", "kind": "action", "action": "increase"}],
+     "terms": [], "numeric_claims": [], "mechanisms": []}
+  ],
+  "hosted_script": ["The reservoir spills over the spillway level. Increase the outlet so it drains as fast as it fills."],
+  "expect": {
+    "ok": true,
+    "source_relations_include": [{"subject": "operator", "predicate": "increase", "object": "team throughput", "kind": "action", "action": "increase"}],
+    "flags_include": [],
+    "flags_exclude": ["mechanism", "role_consistency", "round_trip", "unmapped", "quantitative"],
+    "hosted_must_not_contain": ["backlog", "incoming requests", "team throughput", "team capacity", "team-backlog"]
+  }
+}
