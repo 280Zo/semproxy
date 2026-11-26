@@ -112,3 +112,7 @@ uv run python3 -m pytest -q
 ```
 
 `tests/fidelity/` holds the fidelity reference set: six problems across four unrelated topics, each with a known-correct verdict. [docs/fidelity.md](docs/fidelity.md) explains what each case proves and how to run them against a real local model.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
