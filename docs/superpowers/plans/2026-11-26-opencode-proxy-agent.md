@@ -4,7 +4,7 @@
 
 **Goal:** Make semproxy usable inside OpenCode as a `semproxy` agent. You chat with it; your message reaches only semproxy's pipeline, and the frontier model is reached through OpenCode's own model access, with no API keys.
 
-**Architecture:** A TypeScript OpenCode plugin starts the existing Python core as a loopback-only service (`semproxy serve`) and registers it as a model provider used by the `semproxy` agent. For the frontier call, the core calls back into the plugin's RPC method `frontier.generate`, which uses `ctx.experimental.generate.text`. Task 1 is a throwaway spike that proves this mechanism before anything permanent is built.
+**Architecture:** A TypeScript OpenCode plugin starts the existing Python core as a loopback-only service (`semproxy serve`) and registers it as a model provider used by the `semproxy` agent. For the frontier call, the core calls back into the plugin's RPC method `frontier.generate` through `opencode api post`, and the plugin runs the prompt in a hidden, tool-less frontier session with `ctx.session.generate`. Task 1 is a throwaway spike that proved this mechanism; its report (`docs/superpowers/spikes/2026-11-26-proxy-agent-spike.md`) explains why `ctx.experimental.generate.text` and a direct HTTP callback were dropped.
 
 **Tech Stack:**
 - Python ≥ 3.12 with uv, pydantic, httpx and pytest (existing). The HTTP service uses the standard library's `http.server` (*plan call: no new Python dependency*).
@@ -17,7 +17,7 @@
 
 - **No API keys, ever.** None in config, code, files, logs, tests or prompts.
 - **Only the leak-checked disguised problem reaches the frontier model.** Never your message, your files, OpenCode's transcript, titles or compaction.
-- **The frontier call has no tools and no session context.**
+- **The frontier call has no tools and no session context.** It runs in a dedicated frontier session that denies every tool. The plugin strips that session's system prompt down to the provider's identity line (if any) and strips text other plugins inject, so the outbound body holds only the leak-checked prompt.
 - **The core service listens on 127.0.0.1 only** and rejects any request without the per-launch token. The token is passed through the child process's environment and never written to disk or config.
 - **No turn fails silently.** Every failure replies with a clear message, never an unverified raw answer.
 - **The release gate stays in force.** The frontier adapter declares `is_test_double = False`, so the harm screen is required.
@@ -127,16 +127,19 @@ Not TDD. This is throwaway code, labeled as such. Its deliverable is the report.
 
 **Interfaces:**
 - Consumes: `UsageLog` and `current_context` (Task 2); the RPC route and auth shape from the spike report (Task 1).
-- Produces: `OpenCodeFrontier(server_url: str, headers: dict[str, str], model: str, role: str, usage_log: UsageLog | None, timeout: float = 300.0, transport: httpx.BaseTransport | None = None)`.
+- Produces: `OpenCodeFrontier(location: str, model: str, role: str, usage_log: UsageLog | None, opencode_bin: str = "opencode", timeout: float = 300.0, runner: Callable[[list[str], float], CompletedProcess] | None = None)`.
   - `is_test_double = False`.
-  - `chat(messages: list[Message]) -> str` POSTs `{server_url}/api/rpc/semproxy/frontier.generate` with `{"input": {"model": model, "system": <first system message or "">, "messages": [...]}}`.
-  - It reads `{"output": {"text", "tokens", "cost"}}`, writes a usage record with `cost_source="opencode"`, and returns the text.
-  - Failures raise `HostedModelError` whose message holds only the status code or exception type. They still write a record with `ok=False`.
+  - `chat(messages: list[Message]) -> str` runs, as an argument list with no shell, `[opencode_bin, "api", "post", "/api/rpc/semproxy/generate?location[directory]=<url-encoded location>", "--data", <json>]` with `{"input": {"model": model, "prompt": <flattened prompt>}}`. The RPC id is `semproxy` and the method `generate`, a plain method name as in the spike; the plan calls it `frontier.generate` for short.
+    - `session.generate` takes one prompt string, so `flatten(messages)` renders the system message and the hosted history into one prompt with plain role markers. It is a pure function with its own test.
+  - On exit code 0 it reads `{"output": {"text", "tokens", "cost"}}`; an output of `{"error": <code>}` (the plugin's typed error) is a failure. It writes a usage record with `cost_source="opencode"` and returns the text.
+  - Failures (nonzero exit, timeout, bad JSON, typed error) raise `HostedModelError` whose message holds only the exit code, error code or exception type, never stdout or stderr. They still write a record with `ok=False`.
+  - `runner` defaults to `subprocess.run` with `capture_output=True, text=True, timeout=…`; tests pass a fake.
 
 - [ ] **Step 1: Write failing tests:**
-  - `test_request_shape_and_headers`
+  - `test_command_is_an_argument_list_with_location` (no shell; the location is URL-encoded in the query)
+  - `test_flatten_renders_system_and_history`
   - `test_usage_record_from_rpc_output`
-  - `test_rpc_failure_raises_hosted_model_error`: the error text holds neither the response body nor the header values.
+  - `test_rpc_failure_raises_hosted_model_error`: nonzero exit, timeout and a typed error output each raise; the error text holds neither stdout nor stderr.
   - `test_is_not_a_test_double_so_gate_applies`: `SemanticProxy` built with this adapter and no screen raises `ReleaseGateError`.
 - [ ] **Step 2:** Run the tests. Expected: FAIL.
 - [ ] **Step 3:** Implement.
@@ -156,8 +159,9 @@ Not TDD. This is throwaway code, labeled as such. Its deliverable is the report.
 - Consumes: `SemanticProxy`, `HarmScreen`, `OpenCodeFrontier` (Task 3) and `usage_context` (Task 2).
 - Produces:
   - `SessionMapping(root: Path)` with `.get(opencode_id: str) -> str | None` and `.set(opencode_id: str, semproxy_id: str)`. The file is `.semproxy/opencode-sessions.json` and holds IDs only.
-  - `ChatService(proxy: SemanticProxy, mapping: SessionMapping, store: MapStore, local: LocalModel)` with `.handle(opencode_session_id: str, message_id: str, last_user_text: str) -> str`.
-    - It de-duplicates by `message_id`, caching replies in memory.
+  - `ChatService(proxy: SemanticProxy, mapping: SessionMapping, store: MapStore, local: LocalModel)` with `.handle(opencode_session_id: str, turn_key: str, last_user_text: str) -> str`.
+    - OpenCode sends no message ID (spike report), so `turn_key` is a SHA-256 of the request's message list with the system message removed. A retried request has the same key; the next turn has a new one.
+    - It de-duplicates by `(opencode_session_id, turn_key)`, caching replies in memory.
     - It runs the topic state machine:
       1. The first message gets a local suggestion and the reply "Is this about `<key>`?". The first message is held.
       2. A confirmation starts the semproxy session and runs the held first message as turn 0.
@@ -168,17 +172,17 @@ Not TDD. This is throwaway code, labeled as such. Its deliverable is the report.
   - `suggest_topic(text: str, topics: list[str], local: LocalModel) -> str | None`, a local JSON call that must return a known key or None.
   - `serve(host: str = "127.0.0.1", port: int, token: str, chat: ChatService, commands: Commands | None)`.
     - It accepts OpenAI chat-completions requests.
-    - It reads the OpenCode session ID and message ID from the request, using the header names the spike report gives.
-    - It streams: a keepalive chunk every 10 s while the turn runs, then the reply, then `[DONE]`.
+    - It reads the OpenCode session ID from the `x-opencode-session` header and computes `turn_key` from the body. It ignores the body's system message (OpenCode's own prompt) and uses only the last user message as text.
+    - It streams SSE: a `: keepalive` comment line every 5 s while the turn runs, then one `chat.completion.chunk` with the reply, then `data: [DONE]`.
     - Without `Authorization: Bearer <token>` it answers 401.
     - It refuses to bind to anything other than 127.0.0.1.
-  - CLI: `semproxy serve --port N`. The token comes from `SEMPROXY_SERVICE_TOKEN`, and OpenCode's URL and headers come from `SEMPROXY_OPENCODE_URL` and `SEMPROXY_OPENCODE_HEADERS`. All are set by the plugin, never typed by you.
+  - CLI: `semproxy serve --port N`. The token comes from `SEMPROXY_SERVICE_TOKEN`, the OpenCode location from `SEMPROXY_OPENCODE_LOCATION`, the `opencode` binary from `SEMPROXY_OPENCODE_BIN` (default `opencode`) and the frontier model from `SEMPROXY_FRONTIER_MODEL`. All are set by the plugin, never typed by you.
 
 - [ ] **Step 1: Write failing tests** in `test_chat.py`, using scripted models:
   - `test_first_message_asks_to_confirm_topic_and_sends_nothing`: the hosted model is never called.
   - `test_confirmation_runs_the_held_first_message`
   - `test_uncurated_topic_points_to_curate`
-  - `test_duplicate_request_returns_cached_reply`: one hosted call, one usage record.
+  - `test_duplicate_request_returns_cached_reply`: the same session and `turn_key` twice gives one hosted call and one usage record.
   - `test_local_model_down_replies_clearly`
   - `test_frontier_failure_replies_clearly`
   - `test_non_user_last_message_is_not_processed`
@@ -238,12 +242,19 @@ Not TDD. This is throwaway code, labeled as such. Its deliverable is the report.
   - **Setup:**
     - check that the experimental APIs exist, and disable itself with a message if any is missing;
     - generate a token;
-    - start `uv run --project <checkout> semproxy serve --port <free port>` with the token and OpenCode's URL and headers in the child's environment;
+    - start `uv run --project <checkout> semproxy serve --port <free port>` with `SEMPROXY_SERVICE_TOKEN`, `SEMPROXY_OPENCODE_LOCATION` (`ctx.location.directory`), `SEMPROXY_OPENCODE_BIN` and `SEMPROXY_FRONTIER_MODEL` in the child's environment;
     - restart the child once on a crash.
   - **Provider:** `semproxy/proxy`, pointing at the service, with the token as a header.
   - **Agent:** `semproxy`, using `semproxy/proxy` and denying every tool.
-  - **RPC `frontier.generate`:** calls `ctx.experimental.generate.text` with `frontierModel`, and returns `{text, tokens, cost}`. With no `frontierModel` set, it returns an error asking you to set one.
-  - **Hooks:** `title` sets "semproxy session"; `compaction` sets a fixed summary.
+  - **RPC `frontier.generate`** (`Rpc.define` with `errors: {}` per method and `events: {}`): input `{model, prompt}`.
+    - On first use it creates one frontier session for the location with `ctx.session.create({ model, location, metadata: { semproxy: "frontier" }, permissions: [deny everything] })`, and reuses it. How that session is stored or hidden is settled with the user before this task starts.
+    - It runs `ctx.session.generate({ sessionID, prompt })` and returns `{text, tokens, cost}`.
+    - It never throws: failures return `{error: <code>}` (`no_model`, `provider`, `rate_limit`, `internal`), with no message text.
+    - With no `frontierModel` set, it returns `{error: "no_model"}`, and the core replies asking you to set one.
+  - **Hooks:**
+    - `title` sets "semproxy session"; `compaction` sets a fixed summary.
+    - `generate` on the frontier session replaces `system` with only the parts containing the provider's identity line (`You are Claude Code` for the Claude subscription plugin), or none.
+    - The text other plugins inject into the frontier request (the spike saw the superpowers instructions at the start of the first user message) is found and removed; the mechanism is chosen in this task after reading where it's added.
   - **Commands:** `/semproxy-topic`, `/semproxy-curate`, `/semproxy-accept`, `/semproxy-review`, `/semproxy-confirm`, `/semproxy-reject`, `/semproxy-switch` and `/semproxy-constraints`. Each one calls its endpoint and posts the result with `ctx.session.synthetic`.
 
 - [ ] **Step 1:** With the user's approval, set up pnpm in `integrations/opencode/` with `@opencode/plugin`, pinned to the version the spike used.
@@ -251,7 +262,9 @@ Not TDD. This is throwaway code, labeled as such. Its deliverable is the report.
   - `disables itself when an experimental API is missing`
   - `registers provider, agent, rpc, hooks and commands`
   - `agent denies every tool`
-  - `frontier.generate passes only the given prompt and system`: no session context.
+  - `frontier.generate passes only the given prompt`: one frontier session is created and reused, with every tool denied.
+  - `frontier session system is stripped to the identity line`
+  - `frontier.generate returns a typed error and never throws`
   - `frontier.generate without frontierModel errors clearly`
   - `title and compaction hooks never forward messages`
   - `restarts the core once then reports`
