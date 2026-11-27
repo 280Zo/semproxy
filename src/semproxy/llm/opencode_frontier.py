@@ -77,7 +77,8 @@ class OpenCodeFrontier:
     def _call(self, cmd: list[str]) -> dict:
         try:
             done = self.runner(cmd, self.timeout)
-        except (subprocess.SubprocessError, OSError) as exc:
+        except Exception as exc:
+            # Any runner failure, e.g. UnicodeDecodeError on undecodable stdout, which carries that stdout.
             raise _Failure(type(exc).__name__) from None
         if done.returncode != 0:
             raise _Failure(f"exit code {done.returncode}")

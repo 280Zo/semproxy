@@ -97,6 +97,8 @@ LEAKY = f"{SECRET} at /home/u/my project&x"
     [
         (FakeRunner(returncode=1, stdout=LEAKY, stderr=LEAKY), "exit code 1"),
         (FakeRunner(raises=subprocess.TimeoutExpired(["opencode"], 12.5, output=LEAKY, stderr=LEAKY)), "TimeoutExpired"),
+        (FakeRunner(raises=UnicodeDecodeError("utf-8", LEAKY.encode(), 0, 1, "invalid start byte")), "UnicodeDecodeError"),
+        (FakeRunner(raises=ValueError(LEAKY)), "ValueError"),
         (FakeRunner(stdout=json.dumps({"output": {"error": "rate_limit"}}), stderr=LEAKY), "rate_limit"),
         (FakeRunner(stdout=json.dumps({"output": {"error": f"{SECRET} oops"}})), "unknown"),
         (FakeRunner(stdout=LEAKY, stderr=LEAKY), "JSONDecodeError"),
