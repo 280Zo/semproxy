@@ -1,4 +1,5 @@
 import stat
+from datetime import timedelta
 
 from semproxy.usage import UsageLog, UsageRecord, current_context, usage_context
 
@@ -51,6 +52,18 @@ def test_total_filters_by_turn(tmp_path):
     assert log.total(session_id="s", turn_index=2) == 0.25
     assert log.total(session_id="s", turn_index=2, role="local") == 0.0
     assert log.total(turn_index=2, role="frontier") == 1.25
+
+
+def test_record_time_is_utc():
+    assert _record().at.utcoffset() == timedelta(0)
+
+
+def test_total_filters_by_cost_unit(tmp_path):
+    log = UsageLog(tmp_path / "usage.jsonl")
+    log.write(_record(cost=0.5, cost_unit="USD", cost_source="opencode"))
+    log.write(_record(cost=2.0, cost_unit="credits", cost_source="opencode"))
+    assert log.total(cost_unit="USD") == 0.5
+    assert log.total(cost_unit="credits") == 2.0
 
 
 def test_records_on_missing_file_is_empty(tmp_path):

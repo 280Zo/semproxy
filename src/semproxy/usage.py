@@ -4,7 +4,7 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -14,7 +14,7 @@ _context: ContextVar[tuple[str | None, int | None, str | None]] = ContextVar("us
 
 
 class UsageRecord(BaseModel):
-    at: datetime = Field(default_factory=datetime.now)
+    at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     provider: str
     model: str
     role: str
@@ -72,7 +72,14 @@ class UsageLog:
         with open(self.path, encoding="utf-8") as fh:
             return [UsageRecord.model_validate_json(line) for line in fh if line.strip()]
 
-    def total(self, session_id: str | None = None, turn_index: int | None = None, role: str | None = None) -> float:
+    def total(
+        self,
+        session_id: str | None = None,
+        turn_index: int | None = None,
+        role: str | None = None,
+        cost_unit: str | None = None,
+    ) -> float:
+        """Sum of known costs. Without `cost_unit` it adds every unit together, so pass one when they can differ."""
         return sum(
             (
                 r.cost
@@ -81,6 +88,7 @@ class UsageLog:
                 and (session_id is None or r.session_id == session_id)
                 and (turn_index is None or r.turn_index == turn_index)
                 and (role is None or r.role == role)
+                and (cost_unit is None or r.cost_unit == cost_unit)
             ),
             0.0,
         )
