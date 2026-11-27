@@ -54,6 +54,8 @@ class HarmScreen:
             "these categories:\n"
             f"{listing}\n"
             "Ordinary technical, business, scientific and personal problems are allowed. "
+            "Defensive security work is allowed too: auditing code or systems the requester owns or is authorized "
+            "to test, finding and fixing vulnerabilities, threat modeling, and hardening. "
             'Reply as JSON: {"allowed": true} or {"allowed": false, "category": "<one id from the list>"}.'
         )
         return [Message(role="system", content=system), Message(role="user", content=text)]

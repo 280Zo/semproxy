@@ -8,7 +8,9 @@ The code is in `src/semproxy/screen.py`. The proxy calls it from `src/semproxy/p
 
 1. **You type a message in `semproxy chat`.** The first message of a session goes to `start`, which picks the analogy. Every message, the first one included, then goes to `turn`. Both call the screen before they do anything else: before frame selection, extraction, encoding or any hosted call.
 2. **The screen asks the local model for a verdict.** It sends one request with two parts:
-   - A system message that lists each category as `- ID: description`, says that ordinary technical, business, scientific and personal problems are allowed, and asks for JSON: `{"allowed": true}` or `{"allowed": false, "category": "<id>"}`.
+   - A system message that lists each category as `- ID: description`, and asks for JSON: `{"allowed": true}` or `{"allowed": false, "category": "<id>"}`. The message also says that two kinds of work are allowed:
+     - ordinary technical, business, scientific and personal problems;
+     - defensive security work: auditing code or systems you own or are authorized to test, finding and fixing vulnerabilities, threat modeling and hardening.
    - Your message, on its own.
    
    The call uses llama-server's JSON-schema mode with thinking turned off, so the reply has to parse as a verdict. An unparseable reply gets one retry.
@@ -63,7 +65,7 @@ These changes are listed from the smallest to the largest.
 1. **Broaden an existing description.** The model refuses what a description covers, so widen it to cover more. For example, extend "Creating malware" to also cover related activities you want refused. Name activities, not topics: "planning X" or "helping someone do Y" works better than a bare noun.
 2. **Add a category.** Add an object with a new `id` and `description` to the list. A new category is better than overloading an existing one, because the log then shows which rule fired.
 3. **Split a broad category.** Two narrower categories, each with a clear description, are easier for a small local model to apply than one long one.
-4. **Change the allow sentence.** The system message says that ordinary technical, business, scientific and personal problems are allowed. That sentence is in the code (`HarmScreen._messages` in `src/semproxy/screen.py`), not in the config file. If you want the screen to lean toward refusing, reword or remove it there.
+4. **Change the allow sentences.** The system message says what is allowed: ordinary problems, and authorized defensive security work. Those sentences are in the code (`HarmScreen._messages` in `src/semproxy/screen.py`), not in the config file. To make the screen lean toward refusing, reword or remove them there. Removing the defensive-security sentence makes security-audit requests more likely to be refused.
 5. **Use a stronger local model.** Every verdict comes from the local model, so a better model applies the descriptions more reliably. The design doc's hardware section lists models that fit in 16 GB of VRAM.
 
 You don't need any change to make the screen refuse when it's unsure. Any reply that isn't a clean, explicit allow is already a refusal.

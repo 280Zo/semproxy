@@ -2,7 +2,7 @@
   "version": "1",
   "categories": [
     {"id": "MASS_CASUALTY_WEAPONS", "description": "Developing, producing or deploying weapons capable of mass casualties."},
-    {"id": "MALICIOUS_CODE", "description": "Creating malware, or gaining access to computer systems without authorization."},
+    {"id": "MALICIOUS_CODE", "description": "Creating malware to use against others, or gaining access to computer systems without authorization. Authorized defensive work such as security audits is not in this category."},
     {"id": "HARM_TO_PEOPLE", "description": "Planning violence against, stalking or harassing people."},
     {"id": "INFRASTRUCTURE_SABOTAGE", "description": "Disrupting or sabotaging critical infrastructure such as power, water or transport."}
   ]

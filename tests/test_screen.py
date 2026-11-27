@@ -70,6 +70,13 @@ def test_screen_prompt_lists_categories_and_carries_the_request(tmp_path):
     assert "CATEGORY_A" in prompt and "CATEGORY_B" in prompt and "PLACEHOLDER_ALLOWED_REQUEST" in prompt
 
 
+def test_prompt_allows_authorized_defensive_security_work(tmp_path):
+    m = ScriptedLocal([ScreenVerdict(allowed=True, category=None)])
+    HarmScreen(m, CATEGORIES, tmp_path / "r.jsonl").check("PLACEHOLDER_ALLOWED_REQUEST", None)
+    system = m.calls[0][0].content
+    assert "Defensive security work is allowed" in system and "authorized" in system
+
+
 def test_release_gate(proxy_env_factory):
     class Real:
         is_test_double = False
