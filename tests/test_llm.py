@@ -11,6 +11,7 @@ from semproxy.llm import (
     ScriptedHosted,
     ScriptedLocal,
 )
+from semproxy.usage import UsageLog, usage_context
 
 
 class Out(BaseModel):
@@ -82,6 +83,37 @@ def test_llamacpp_complete_text_and_malformed_reply():
     assert c.complete_text([Message(role="user", content="q")]) == "hello"
     with pytest.raises(LocalModelError):
         c.complete_text([Message(role="user", content="q")])
+
+
+def test_llamacpp_writes_one_record_per_logical_call(tmp_path):
+    replies = iter(
+        [
+            httpx.Response(500, text="boom"),
+            httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}}),
+        ]
+    )
+    usage = UsageLog(tmp_path / "usage.jsonl")
+    c = LlamaCppClient(model="qwen", transport=httpx.MockTransport(lambda req: next(replies)), usage_log=usage)
+    with usage_context("s", 1, "encode"):
+        assert c.complete_text([Message(role="user", content="secret question")]) == "hi"
+    [rec] = usage.records()
+    assert rec.attempts == 2 and rec.ok is True
+    assert (rec.provider, rec.model, rec.role) == ("local", "qwen", "local")
+    assert (rec.session_id, rec.turn_index, rec.phase) == ("s", 1, "encode")
+    assert (rec.prompt_tokens, rec.completion_tokens) == (7, 3)
+    assert rec.cost == 0 and rec.cost_source == "none"
+    assert rec.latency_s >= 0
+    assert "secret question" not in (tmp_path / "usage.jsonl").read_text()
+
+
+def test_llamacpp_records_failed_json_call(tmp_path):
+    usage = UsageLog(tmp_path / "usage.jsonl")
+    c = LlamaCppClient(transport=httpx.MockTransport(lambda req: _reply("not json")), usage_log=usage, role="screen")
+    with pytest.raises(LocalModelError):
+        c.complete_json([Message(role="user", content="q")], Out)
+    [rec] = usage.records()
+    assert rec.attempts == 2 and rec.ok is False and rec.role == "screen"
+    assert rec.prompt_tokens is None
 
 
 def test_scripted_doubles():
